@@ -1,106 +1,79 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { TitleScreen } from "./components/TitleScreen";
 import { HelpOverlay } from "./components/HelpOverlay";
-import { Hud } from "./components/Hud";
-import { GameEngine, type HudData } from "./game/engine";
-import { HOTBAR } from "./game/blocks";
+import { GameScreen } from "./components/GameScreen";
 
-export default function App() {
-  const [screen, setScreen] = useState<"title" | "game">("title");
-  const [titleHelp, setTitleHelp] = useState(false);
+type Screen = "title" | "loading" | "game" | "error";
 
-  if (screen === "title") {
-    return (
-      <>
-        <TitleScreen onPlay={() => setScreen("game")} onHelp={() => setTitleHelp(true)} />
-        {titleHelp && <HelpOverlay onClose={() => setTitleHelp(false)} />}
-      </>
-    );
-  }
-  return <GameView onExit={() => setScreen("title")} />;
+/** Промежуточный экран: мир генерируется синхронно, поэтому сначала даём нарисовать это */
+function LoadingScreen() {
+  const [dots, setDots] = useState("");
+  useEffect(() => {
+    const t = setInterval(() => setDots((d) => (d.length >= 3 ? "" : d + ".")), 320);
+    return () => clearInterval(t);
+  }, []);
+  return (
+    <div
+      className="fixed inset-0 flex flex-col items-center justify-center title-bg"
+      style={{ backgroundImage: "url('/tiles/dirt.png')", backgroundSize: "64px 64px" }}
+    >
+      <div className="absolute inset-0 bg-black/65" />
+      <div className="relative z-10 text-center fade-up px-4">
+        <div className="font-display text-white text-base md:text-xl mc-shadow mb-7">
+          ГЕНЕРАЦИЯ МИРА{dots}
+        </div>
+        <div className="w-[300px] md:w-[420px] h-[22px] mx-auto border-[3px] border-black bg-[#161618] shadow-[inset_0_0_0_2px_rgba(255,255,255,0.14)] overflow-hidden">
+          <div
+            className="h-full w-full bg-[#7cbd4a] loadbar"
+            style={{ transformOrigin: "left" }}
+          />
+        </div>
+        <p className="font-body text-white/65 text-[14px] mt-6">
+          Насыпаем холмы, разливаем озёра, сажаем деревья, прячем уголь…
+        </p>
+      </div>
+    </div>
+  );
 }
 
-function GameView({ onExit }: { onExit: () => void }) {
-  const canvasRef = useRef<HTMLCanvasElement>(null);
-  const engineRef = useRef<GameEngine | null>(null);
-  const [hud, setHud] = useState<HudData>({ fps: 0, x: 0, y: 0, z: 0, underwater: false });
-  const [slot, setSlot] = useState(0);
-  const [locked, setLocked] = useState(false);
-  const [started, setStarted] = useState(false);
-  const [toast, setToast] = useState<{ name: string; key: number } | null>(null);
-  const [help, setHelp] = useState(false);
+export default function App() {
+  const [screen, setScreen] = useState<Screen>("title");
+  const [showHelp, setShowHelp] = useState(false);
+  const [gameError, setGameError] = useState("");
 
-  useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const engine = new GameEngine(canvas, {
-      onHud: setHud,
-      onLock: (l) => {
-        setLocked(l);
-        if (l) setStarted(true);
-      },
-      onSlot: (i) => {
-        setSlot(i);
-        setToast({ name: HOTBAR[i].name, key: Date.now() });
-      },
-    });
-    engineRef.current = engine;
-    return () => {
-      engine.dispose();
-      engineRef.current = null;
-    };
+  const handleGameError = useCallback((message: string) => {
+    setGameError(message);
+    setScreen("error");
   }, []);
 
+  // даём экрану загрузки отрисоваться до тяжёлого конструктора движка
   useEffect(() => {
-    if (!toast) return;
-    const t = setTimeout(() => setToast(null), 1600);
+    if (screen !== "loading") return;
+    const t = setTimeout(() => setScreen("game"), 160);
     return () => clearTimeout(t);
-  }, [toast]);
-
-  const paused = started && !locked && !help;
+  }, [screen]);
 
   return (
     <div className="fixed inset-0 bg-black">
-      <canvas ref={canvasRef} className="absolute inset-0 w-full h-full cursor-crosshair" />
-      <Hud hud={hud} slot={slot} toast={toast} />
-
-      {/* стартовая подсказка до первого захвата мыши */}
-      {!started && (
-        <div className="absolute inset-0 z-30 flex items-center justify-center pointer-events-none">
-          <div className="mc-panel px-9 py-8 text-center fade-up">
-            <div className="font-display text-white text-[13px] md:text-sm mb-4 mc-shadow">
-              НАЖМИТЕ, ЧТОБЫ ИГРАТЬ
-            </div>
-            <div className="font-body text-white/70 text-[15px]">
-              Клик захватит мышь<span className="blink">_</span>
-              <br />
-              Esc — пауза
-            </div>
-          </div>
-        </div>
+      {screen === "title" && (
+        <TitleScreen onPlay={() => setScreen("loading")} onHelp={() => setShowHelp(true)} />
       )}
-
-      {/* меню паузы */}
-      {paused && (
-        <div className="absolute inset-0 z-30 bg-black/55 flex items-center justify-center">
-          <div className="flex flex-col gap-3 w-[400px] max-w-[88vw] fade-up">
-            <div className="font-display text-white text-center text-base mb-2 mc-shadow">
-              Пауза
+      {screen === "loading" && <LoadingScreen />}
+      {screen === "game" && <GameScreen onError={handleGameError} />}
+      {screen === "error" && (
+        <div className="fixed inset-0 flex items-center justify-center bg-black/85 p-4">
+          <div className="mc-panel p-8 max-w-[560px] text-center fade-up">
+            <div className="font-display text-red-400 text-[13px] md:text-sm mb-5 mc-shadow">
+              ОШИБКА ЗАПУСКА
             </div>
-            <button className="mc-btn" onClick={() => engineRef.current?.lock()}>
-              Продолжить
-            </button>
-            <button className="mc-btn" onClick={() => setHelp(true)}>
-              Управление
-            </button>
-            <button className="mc-btn" onClick={onExit}>
-              Покинуть мир
+            <p className="font-body text-white/80 text-[15px] mb-7 leading-relaxed">{gameError}</p>
+            <button className="mc-btn" onClick={() => setScreen("title")}>
+              Вернуться в меню
             </button>
           </div>
         </div>
       )}
-
-      {help && <HelpOverlay onClose={() => setHelp(false)} />}
+      {showHelp && screen === "title" && <HelpOverlay onClose={() => setShowHelp(false)} />}
     </div>
   );
 }

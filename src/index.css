@@ -162,6 +162,18 @@ body,
   animation-delay: 0.28s;
 }
 
+@keyframes loadbar {
+  0% {
+    transform: scaleX(0);
+  }
+  100% {
+    transform: scaleX(1);
+  }
+}
+.loadbar {
+  animation: loadbar 1.5s steps(14) infinite;
+}
+
 @keyframes blinkCursor {
   50% {
     opacity: 0;

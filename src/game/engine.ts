@@ -67,6 +67,8 @@ export class GameEngine {
   private handTextures = new Map<number, THREE.Texture>();
   private swingT = 0;
   private recoilT = 0;
+  /** Обзор перетаскиванием ЛКМ — fallback, когда pointer lock недоступен */
+  private drag = { active: false, moved: 0 };
   private bobPhase = 0;
   private lastBobSin = 0;
 
@@ -145,6 +147,7 @@ export class GameEngine {
     document.addEventListener("pointerlockchange", this.onLockChange);
     document.addEventListener("mousemove", this.onMouseMove);
     document.addEventListener("mousedown", this.onMouseDown);
+    document.addEventListener("mouseup", this.onMouseUp);
     document.addEventListener("wheel", this.onWheel);
     document.addEventListener("keydown", this.onKeyDown);
     document.addEventListener("keyup", this.onKeyUp);
@@ -275,6 +278,7 @@ export class GameEngine {
   // ---------- ввод ----------
   lock() {
     this.audio.ensure();
+    if (document.pointerLockElement === this.canvas) return;
     try {
       const p = this.canvas.requestPointerLock() as unknown as Promise<void> | undefined;
       if (p && typeof p.catch === "function") p.catch(() => {});
@@ -288,24 +292,48 @@ export class GameEngine {
 
   private onLockChange = () => {
     this.locked = document.pointerLockElement === this.canvas;
+    this.drag.active = false;
     if (this.locked) this.audio.ensure();
     this.cb.onLock(this.locked);
   };
 
   private onMouseMove = (e: MouseEvent) => {
-    if (!this.locked) return;
-    this.yaw -= e.movementX * 0.0023;
-    this.pitch = Math.max(-1.55, Math.min(1.55, this.pitch - e.movementY * 0.0023));
+    if (this.locked) {
+      this.yaw -= e.movementX * 0.0023;
+      this.pitch = Math.max(-1.55, Math.min(1.55, this.pitch - e.movementY * 0.0023));
+      return;
+    }
+    // fallback-обзор: зажатая ЛКМ + движение
+    if (this.drag.active) {
+      this.drag.moved += Math.abs(e.movementX) + Math.abs(e.movementY);
+      this.yaw -= e.movementX * 0.0045;
+      this.pitch = Math.max(-1.55, Math.min(1.55, this.pitch - e.movementY * 0.0045));
+    }
   };
 
   private onMouseDown = (e: MouseEvent) => {
-    if (!this.locked) return;
-    if (e.button === 0) this.breakBlock();
-    else if (e.button === 2) this.placeBlock();
+    if (this.locked) {
+      if (e.button === 0) this.breakBlock();
+      else if (e.button === 2) this.placeBlock();
+      return;
+    }
+    if (e.button === 0) {
+      this.drag.active = true;
+      this.drag.moved = 0;
+    } else if (e.button === 2) {
+      this.placeBlock();
+    }
+  };
+
+  private onMouseUp = (e: MouseEvent) => {
+    if (!this.locked && this.drag.active && e.button === 0) {
+      this.drag.active = false;
+      // короткий клик без движения — сломать блок (как в ваниле: клик и ломает, и захватывает мышь)
+      if (this.drag.moved < 8) this.breakBlock();
+    }
   };
 
   private onWheel = (e: WheelEvent) => {
-    if (!this.locked) return;
     const d = e.deltaY > 0 ? 1 : -1;
     this.setSlot((this.slot + d + HOTBAR.length) % HOTBAR.length);
   };
@@ -483,7 +511,7 @@ export class GameEngine {
 
     const feetId = this.world.get(Math.floor(this.pos.x), Math.floor(this.pos.y + 0.25), Math.floor(this.pos.z));
     const inWater = feetId === WATER;
-    const speed = (this.locked ? 4.35 : 0) * (inWater ? 0.55 : 1);
+    const speed = 4.35 * (inWater ? 0.55 : 1);
 
     const sin = Math.sin(this.yaw), cos = Math.cos(this.yaw);
     let mx = (-sin * f + cos * r) * speed;
@@ -560,9 +588,9 @@ export class GameEngine {
     this.cloudTex.offset.x += dt * 0.0035;
     this.cloudTex.offset.y += dt * 0.0012;
 
-    // подсветка цели
+    // подсветка цели (всегда — чтобы было целиться и без захвата мыши)
     const hit = this.raycast(5.5);
-    if (hit && this.locked) {
+    if (hit) {
       this.highlight.visible = true;
       this.highlight.position.set(hit.x + 0.5, hit.y + 0.5, hit.z + 0.5);
     } else {
@@ -615,6 +643,7 @@ export class GameEngine {
     document.removeEventListener("pointerlockchange", this.onLockChange);
     document.removeEventListener("mousemove", this.onMouseMove);
     document.removeEventListener("mousedown", this.onMouseDown);
+    document.removeEventListener("mouseup", this.onMouseUp);
     document.removeEventListener("wheel", this.onWheel);
     document.removeEventListener("keydown", this.onKeyDown);
     document.removeEventListener("keyup", this.onKeyUp);
