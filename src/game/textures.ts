@@ -504,46 +504,140 @@ export function getTileDataURL(tile: number): string {
   return getTileCanvas(tile).toDataURL();
 }
 
-// ---------- иконки кирок ----------
-const PICK_COLORS: Record<number, { head: string; hi: string; lo: string }> = {
-  1: { head: "#a8824c", hi: "#c9a266", lo: "#7d5f35" },
-  2: { head: "#9a9a9a", hi: "#c0c0c0", lo: "#6e6e6e" },
-  3: { head: "#dcdcdc", hi: "#ffffff", lo: "#a4a4a4" },
-  4: { head: "#4aedd9", hi: "#a6fff2", lo: "#22b3a0" },
-};
-const toolIconCache = new Map<number, string>();
+// ---------- иконки предметов: инструменты и броня ----------
+export type ItemIconKind =
+  | "pickaxe" | "axe" | "shovel" | "sword"
+  | "helmet" | "chest" | "legs" | "boots";
 
-export function getToolIconDataURL(tier: number): string {
-  const hit = toolIconCache.get(tier);
+const MAT_COLORS: Record<number, { head: string; hi: string; lo: string }> = {
+  1: { head: "#a8824c", hi: "#c9a266", lo: "#7d5f35" }, // дерево
+  2: { head: "#9a9a9a", hi: "#c0c0c0", lo: "#6e6e6e" }, // камень
+  3: { head: "#e0e0e0", hi: "#ffffff", lo: "#a4a4a4" }, // железо
+  4: { head: "#f5d93f", hi: "#fff3a0", lo: "#b89a1e" }, // золото
+  5: { head: "#4aedd9", hi: "#a6fff2", lo: "#22b3a0" }, // алмаз
+};
+// дубовая броня
+const OAK = { head: "#b08a52", hi: "#d3b277", lo: "#7c5c33", out: "#4e3a1e" };
+
+const toolIconCache = new Map<string, string>();
+
+export function getToolIconDataURL(kind: ItemIconKind, tier: number): string {
+  const key = `${kind}:${tier}`;
+  const hit = toolIconCache.get(key);
   if (hit) return hit;
   const c = document.createElement("canvas");
   c.width = c.height = TILE;
   const ctx = c.getContext("2d")!;
-  const col = PICK_COLORS[tier] ?? PICK_COLORS[1];
+  const col = MAT_COLORS[tier] ?? MAT_COLORS[1];
   const px = (x: number, y: number, color: string) => {
     if (x < 0 || y < 0 || x >= TILE || y >= TILE) return;
     ctx.fillStyle = color;
     ctx.fillRect(x, y, 1, 1);
   };
-  // рукоять — по диагонали вниз-влево
-  for (let i = 0; i < 12; i++) {
-    const x = 10 - Math.round(i * 0.75);
-    const y = 3 + i;
-    px(x, y, "#6d4c2a");
-    px(x - 1, y, "#8a6238");
-    px(x, y - 1, "#8a6238");
+  const handleDiag = () => {
+    for (let i = 0; i < 12; i++) {
+      const x = 10 - Math.round(i * 0.75);
+      const y = 3 + i;
+      px(x, y, "#6d4c2a");
+      px(x - 1, y, "#8a6238");
+      px(x, y - 1, "#8a6238");
+    }
+  };
+
+  if (kind === "pickaxe") {
+    handleDiag();
+    for (let x = 2; x <= 13; x++) {
+      px(x, 1, col.head);
+      px(x, 2, x <= 4 || x >= 11 ? col.lo : col.head);
+    }
+    for (let x = 4; x <= 11; x++) px(x, 0, col.hi);
+    px(2, 3, col.lo); px(3, 3, col.head);
+    px(13, 3, col.lo); px(12, 3, col.head);
+    px(2, 4, col.lo); px(13, 4, col.lo);
+  } else if (kind === "axe") {
+    handleDiag();
+    // лезвие — слева от верхушки рукояти
+    for (let y = 0; y <= 4; y++) for (let x = 2; x <= 9; x++) {
+      const edge = x === 2 || y === 0;
+      const inner = x >= 8 && y >= 3;
+      if (inner) continue;
+      px(x, y, edge ? col.hi : x <= 3 ? col.lo : col.head);
+    }
+    px(10, 1, col.head); px(10, 2, col.lo);
+    px(2, 5, col.lo); px(3, 5, col.head);
+  } else if (kind === "shovel") {
+    // вертикальная лопата
+    for (let y = 1; y <= 5; y++) {
+      const w = y <= 2 ? 2 : y <= 4 ? 2 : 1;
+      for (let x = 7 - w + 1; x <= 8 + w - 1; x++) {
+        px(x, y, x === 7 - w + 1 ? col.hi : x === 8 + w - 1 ? col.lo : col.head);
+      }
+    }
+    px(7, 0, col.hi); px(8, 0, col.head);
+    for (let y = 6; y <= 14; y++) {
+      px(7, y, y % 2 ? "#6d4c2a" : "#8a6238");
+      px(8, y, "#5f3f20");
+    }
+  } else if (kind === "sword") {
+    // клинок
+    for (let y = 0; y <= 8; y++) {
+      px(7, y, y === 0 ? col.hi : col.head);
+      px(8, y, col.lo);
+    }
+    px(7, 0, col.hi);
+    // гарда, рукоять, навершие
+    for (let x = 5; x <= 10; x++) px(x, 9, "#6d4c2a");
+    px(5, 9, "#8a6238"); px(10, 9, "#5f3f20");
+    for (let y = 10; y <= 12; y++) { px(7, y, "#8a6238"); px(8, y, "#6d4c2a"); }
+    for (let x = 6; x <= 9; x++) px(x, 13, "#5f3f20");
+  } else if (kind === "helmet") {
+    const rows: [number, number, number][] = [[2, 5, 10], [3, 4, 11], [4, 3, 12], [5, 3, 12], [6, 3, 12], [7, 3, 12]];
+    for (const [y, x0, x1] of rows)
+      for (let x = x0; x <= x1; x++) {
+        const border = x === x0 || x === x1 || y === 2 || y === 7;
+        px(x, y, border ? (y === 2 ? OAK.hi : OAK.lo) : y === 3 ? OAK.hi : OAK.head);
+      }
+    for (let x = 4; x <= 11; x++) px(x, 8, OAK.out);
+  } else if (kind === "chest") {
+    // плечи и руки
+    for (let y = 2; y <= 6; y++) {
+      for (let x = 2; x <= 13; x++) {
+        const inArms = y >= 3 && (x <= 3 || x >= 12);
+        const inBody = x >= 4 && x <= 11 && y >= 2 && y <= 10;
+        if (!inArms && !inBody) continue;
+        const border = x === 2 || x === 13 || x === 4 || x === 11 || y === 2 || y === 10;
+        px(x, y, border ? (y === 2 ? OAK.hi : OAK.lo) : OAK.head);
+      }
+    }
+    for (let y = 7; y <= 10; y++) for (let x = 4; x <= 11; x++) {
+      const border = x === 4 || x === 11 || y === 10;
+      px(x, y, border ? OAK.lo : OAK.head);
+    }
+    for (let x = 4; x <= 11; x++) px(x, 11, OAK.out);
+    px(7, 4, OAK.hi); px(8, 4, OAK.hi);
+  } else if (kind === "legs") {
+    for (let x = 4; x <= 11; x++) px(x, 2, OAK.hi);
+    for (let y = 3; y <= 12; y++) {
+      for (let x = 4; x <= 6; x++) px(x, y, x === 4 || x === 6 || y === 12 ? OAK.lo : y === 3 ? OAK.head : OAK.head);
+      for (let x = 9; x <= 11; x++) px(x, y, x === 9 || x === 11 || y === 12 ? OAK.lo : OAK.head);
+    }
+    for (let x = 4; x <= 11; x++) px(x, 3, x === 7 || x === 8 ? OAK.out : OAK.head);
+  } else if (kind === "boots") {
+    // левый ботинок
+    for (let y = 8; y <= 12; y++) for (let x = 3; x <= 6; x++) {
+      const border = x === 3 || x === 6 || y === 8 || y === 12;
+      px(x, y, border ? (y === 8 ? OAK.hi : OAK.lo) : OAK.head);
+    }
+    for (let x = 2; x <= 3; x++) { px(x, 11, OAK.head); px(x, 12, OAK.lo); }
+    // правый ботинок
+    for (let y = 8; y <= 12; y++) for (let x = 9; x <= 12; x++) {
+      const border = x === 9 || x === 12 || y === 8 || y === 12;
+      px(x, y, border ? (y === 8 ? OAK.hi : OAK.lo) : OAK.head);
+    }
+    for (let x = 12; x <= 13; x++) { px(x, 11, OAK.head); px(x, 12, OAK.lo); }
   }
-  // голова кирки — дуга сверху
-  for (let x = 2; x <= 13; x++) {
-    px(x, 1, col.head);
-    px(x, 2, x <= 4 || x >= 11 ? col.lo : col.head);
-  }
-  for (let x = 4; x <= 11; x++) px(x, 0, col.hi);
-  px(2, 3, col.lo); px(3, 3, col.head);
-  px(13, 3, col.lo); px(12, 3, col.head);
-  px(2, 4, col.lo); px(13, 4, col.lo);
   const url = c.toDataURL();
-  toolIconCache.set(tier, url);
+  toolIconCache.set(key, url);
   return url;
 }
 

@@ -121,7 +121,23 @@ export function Hud({ hud, hotbar, selected, toast }: Props) {
 
       {/* здоровье и воздух */}
       {survival && (
-        <div className="absolute bottom-[74px] inset-x-0 flex justify-center">
+        <div className="absolute bottom-[74px] inset-x-0 flex flex-col items-center gap-[3px]">
+          {hud.armorPoints > 0 && (
+            <div className="w-[486px] max-w-[92vw] flex items-end justify-start px-1">
+              <div className="flex gap-[1px] drop-shadow-[1px_1px_0_rgba(0,0,0,0.9)]">
+                {Array.from({ length: Math.min(10, hud.armorPoints) }, (_, i) => (
+                  <svg key={i} width="16" height="16" viewBox="0 0 7 7" shapeRendering="crispEdges">
+                    <rect x="1" y="0" width="5" height="1" fill="#c9c9c9" />
+                    <rect x="0" y="1" width="7" height="4" fill="#c9c9c9" />
+                    <rect x="2" y="5" width="3" height="1" fill="#c9c9c9" />
+                    <rect x="0" y="1" width="2" height="3" fill="#9a9a9a" />
+                    <rect x="5" y="1" width="2" height="3" fill="#9a9a9a" />
+                    <rect x="2" y="1" width="1" height="1" fill="#ffffff" />
+                  </svg>
+                ))}
+              </div>
+            </div>
+          )}
           <div className="w-[486px] max-w-[92vw] flex items-end justify-between px-1">
             <div className="flex gap-[1px] drop-shadow-[1px_1px_0_rgba(0,0,0,0.9)]">{hearts}</div>
             <div className="flex gap-[1px] drop-shadow-[1px_1px_0_rgba(0,0,0,0.9)]">

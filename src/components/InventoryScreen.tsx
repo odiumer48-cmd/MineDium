@@ -1,9 +1,12 @@
 import { useMemo, useState } from "react";
 import type { InvSnapshot } from "../game/engine";
 import type { Slot } from "../game/inventory";
-import { ALL_BLOCKS, RECIPES, itemIcon, itemName, type Recipe } from "../game/inventory";
+import {
+  ALL_BLOCKS, RECIPES, itemIcon, itemTitle, isTool, isArmor,
+  ARMOR_DUR, TOOL_DUR, parseTool, type Recipe,
+} from "../game/inventory";
 import { BLOCKS } from "../game/blocks";
-import { getTileDataURL } from "../game/textures";
+import { getToolIconDataURL } from "../game/textures";
 
 interface Props {
   snap: InvSnapshot;
@@ -15,21 +18,37 @@ interface Props {
   onClose: () => void;
 }
 
+const ARMOR_KINDS = ["helmet", "chest", "legs", "boots"] as const;
+const ARMOR_HINTS = ["Шлем", "Нагрудник", "Поножи", "Ботинки"];
+
+function maxDurOf(slot: Slot): number | null {
+  if (!slot) return null;
+  const tool = parseTool(slot.id);
+  if (tool) return TOOL_DUR[tool.kind][tool.tier] || null;
+  if (isArmor(slot.id)) return ARMOR_DUR;
+  return null;
+}
+
 function SlotView({
-  slot, size = 48, ghost, highlight, onDown,
+  slot, size = 46, ghost, selected, title, onDown,
 }: {
   slot: Slot;
   size?: number;
-  ghost?: boolean;
-  highlight?: boolean;
+  ghost?: string; // путь к призрачной иконке
+  selected?: boolean;
+  title?: string;
   onDown?: (right: boolean) => void;
 }) {
-  const def = slot ? BLOCKS[slot.id] : null;
-  const title = slot ? itemName(slot.id) : "";
+  const maxDur = maxDurOf(slot);
+  const durFrac = slot && maxDur ? Math.max(0, (slot.dur ?? 0) / maxDur) : null;
+  const durColor = durFrac != null
+    ? `hsl(${Math.round(durFrac * 110)}, 85%, 45%)`
+    : null;
   return (
     <div
-      className={`inv-slot ${highlight ? "sel" : ""} ${ghost ? "ghost" : ""}`}
+      className={`mc-slot ${selected ? "mc-slot-sel" : ""}`}
       style={{ width: size, height: size }}
+      title={slot ? `${itemTitle(slot.id)}${slot.dur != null ? ` · прочность ${slot.dur}` : ""}` : title}
       onMouseDown={(e) => {
         if (!onDown) return;
         e.preventDefault();
@@ -37,69 +56,71 @@ function SlotView({
       }}
       onContextMenu={(e) => e.preventDefault()}
     >
-      {slot && (
+      {slot ? (
         <>
           <img
             src={itemIcon(slot.id)}
-            alt={title}
+            alt=""
             className="pixelated inv-icon"
             style={{ width: size - 12, height: size - 12 }}
             draggable={false}
           />
-          {slot.n > 1 && (
-            <span className="inv-count">{slot.n}</span>
-          )}
-          {slot.tier != null && (
-            <span className="inv-tier">{slot.tier}</span>
+          {slot.n > 1 && <span className="inv-count">{slot.n}</span>}
+          {durFrac != null && durFrac < 1 && (
+            <span className="inv-dur" style={{ width: `${Math.round(durFrac * 100)}%`, background: durColor! }} />
           )}
         </>
-      )}
+      ) : ghost ? (
+        <img
+          src={ghost}
+          alt=""
+          className="pixelated inv-icon opacity-30 grayscale"
+          style={{ width: size - 16, height: size - 16 }}
+          draggable={false}
+        />
+      ) : null}
     </div>
   );
 }
 
-function Arrow() {
+function Arrow({ big }: { big?: boolean }) {
+  const s = big ? 1.4 : 1;
   return (
-    <svg width="34" height="26" viewBox="0 0 17 13" shapeRendering="crispEdges" className="mx-3 shrink-0">
-      <rect x="0" y="5" width="10" height="3" fill="#c8c8c8" />
-      <rect x="10" y="3" width="2" height="7" fill="#c8c8c8" />
-      <rect x="12" y="5" width="2" height="3" fill="#c8c8c8" />
-      <rect x="14" y="6" width="2" height="1" fill="#c8c8c8" />
+    <svg width={Math.round(22 * s)} height={Math.round(15 * s)} viewBox="0 0 22 15" shapeRendering="crispEdges" className="shrink-0 mx-2">
+      <rect x="0" y="6" width="14" height="3" fill="#3f3f3f" />
+      <rect x="14" y="3" width="3" height="9" fill="#3f3f3f" />
+      <rect x="17" y="5" width="3" height="5" fill="#3f3f3f" />
+      <rect x="20" y="7" width="2" height="1" fill="#3f3f3f" />
     </svg>
   );
 }
 
-function RecipeCard({ r }: { r: Recipe }) {
-  const size = r.bench ? 3 : r.kind === "shaped" ? (r.pattern!.length <= 2 ? 2 : 3) : 0;
+function RecipeRow({ r }: { r: Recipe }) {
+  const psize = r.pattern?.length ?? 0;
+  const cells: (number | 0)[] = [];
+  if (r.kind === "shaped") {
+    for (let z = 0; z < psize; z++) for (let x = 0; x < psize; x++) cells.push(r.pattern![z]?.[x] ?? 0);
+  } else {
+    for (const inp of r.inputs!) cells.push(inp.id);
+  }
+  const cols = r.kind === "shaped" ? psize : r.inputs!.length;
   return (
-    <div className="flex items-center gap-2 py-2 border-b border-white/10 last:border-b-0">
-      <div className="grid gap-[2px]" style={{ gridTemplateColumns: `repeat(${size || r.inputs!.length}, 22px)` }}>
-        {r.kind === "shaped"
-          ? Array.from({ length: size * size }, (_, i) => {
-              const x = i % size, z = Math.floor(i / size);
-              const id = r.pattern![z]?.[x] ?? 0;
-              return id ? (
-                <img key={i} src={getTileDataURL(BLOCKS[id].tiles[2])} alt="" className="pixelated w-[22px] h-[22px] bg-black/40 border border-black/60" />
-              ) : (
-                <div key={i} className="w-[22px] h-[22px] bg-black/25 border border-black/40" />
-              );
-            })
-          : r.inputs!.map((inp, i) => (
-              <img key={i} src={getTileDataURL(BLOCKS[inp.id].tiles[2])} alt="" className="pixelated w-[22px] h-[22px] bg-black/40 border border-black/60" />
-            ))}
+    <div className="flex items-center gap-2 py-[7px] border-b border-[#a8a8a8] last:border-b-0">
+      <div className="grid gap-[2px]" style={{ gridTemplateColumns: `repeat(${cols}, 20px)` }}>
+        {cells.map((id, i) =>
+          id ? (
+            <img key={i} src={itemIcon(id)} alt="" className="pixelated w-5 h-5 bg-[#8b8b8b] border border-[#5a5a5a]" />
+          ) : (
+            <div key={i} className="w-5 h-5 bg-[#8b8b8b] border border-[#5a5a5a]" />
+          ),
+        )}
       </div>
       <Arrow />
-      <div className="flex items-center gap-2">
-        <img
-          src={itemIcon(r.out.id)}
-          alt=""
-          className="pixelated w-8 h-8 bg-black/40 border border-black/60"
-        />
-        <span className="font-display text-[7px] text-white/85 mc-shadow">×{r.out.n}</span>
-      </div>
-      <span className="ml-auto font-body text-[12px] text-white/55 text-right leading-tight">
+      <img src={itemIcon(r.out.id)} alt="" className="pixelated w-8 h-8 bg-[#8b8b8b] border border-[#5a5a5a]" />
+      <span className="font-display text-[7px] text-[#3f3f3f]">×{r.out.n}</span>
+      <span className="ml-auto font-body text-[12px] text-[#4a4a4a] text-right leading-tight max-w-[110px]">
         {r.name}
-        {r.bench && <span className="block text-amber-300/80">нужен верстак</span>}
+        {r.bench && <span className="block text-[10px] text-[#8a5a1e]">верстак</span>}
       </span>
     </div>
   );
@@ -112,8 +133,7 @@ export function InventoryScreen({
   const [showRecipes, setShowRecipes] = useState(false);
 
   const gridSize = kind === "bench" ? 3 : 2;
-  const title =
-    kind === "palette" ? "ВЫБОР БЛОКОВ" : kind === "bench" ? "ВЕРСТАК" : "ИНВЕНТАРЬ";
+  const title = kind === "palette" ? "Выбор блоков" : kind === "bench" ? "Верстак" : "Инвентарь";
 
   const recipes2 = useMemo(() => RECIPES.filter((r) => !r.bench), []);
   const recipes3 = useMemo(() => RECIPES.filter((r) => r.bench), []);
@@ -124,98 +144,116 @@ export function InventoryScreen({
       onMouseMove={(e) => setMouse({ x: e.clientX, y: e.clientY })}
       onContextMenu={(e) => e.preventDefault()}
     >
-      <div className="mc-panel p-5 md:p-6 max-w-[780px] w-full fade-up max-h-[94vh] overflow-y-auto">
+      <div className="mc-gui p-4 md:p-5 max-w-[860px] w-auto fade-up max-h-[94vh] overflow-y-auto">
         {/* заголовок */}
-        <div className="flex items-center justify-between mb-4 flex-wrap gap-2">
-          <h2 className="font-display text-white text-[12px] md:text-sm mc-shadow">{title}</h2>
-          <div className="flex gap-2">
+        <div className="flex items-center justify-between mb-3 gap-3 flex-wrap">
+          <h2 className="font-display text-[#3f3f3f] text-[11px] md:text-[13px] mc-shadow-light">{title}</h2>
+          <div className="flex gap-2 items-center">
             {kind !== "palette" && (
-              <button className="mc-btn !py-2 !px-3 !text-[9px]" onClick={() => setShowRecipes((s) => !s)}>
-                {showRecipes ? "Скрыть рецепты" : "Рецепты"}
+              <button className="mc-btn !py-2 !px-3 !text-[8px]" onClick={() => setShowRecipes((s) => !s)}>
+                {showRecipes ? "Рецепты: вкл" : "Рецепты: выкл"}
               </button>
             )}
-            <button className="mc-btn !py-2 !px-3 !text-[9px]" onClick={onClose}>
-              Закрыть (E)
+            <button className="mc-btn !py-2 !px-3 !text-[8px]" onClick={onClose}>
+              Закрыть [E]
             </button>
           </div>
         </div>
 
         {kind === "palette" ? (
           <>
-            <p className="text-white/60 text-[13px] mb-3">
-              Кликните блок — он попадёт в выбранный слот хотбара. Слоты — внизу.
+            <p className="text-[#4a4a4a] text-[13px] mb-3">
+              Клик — блок попадает в выбранный слот хотбара.
             </p>
-            <div className="grid grid-cols-5 sm:grid-cols-7 md:grid-cols-9 gap-[4px] justify-items-center">
+            <div className="grid grid-cols-7 sm:grid-cols-9 md:grid-cols-10 gap-[4px] justify-items-center bg-[#c6c6c6]">
               {ALL_BLOCKS.map((id) => (
-                <div key={id} title={BLOCKS[id].name} className="cursor-pointer hover:brightness-125 transition-[filter]">
-                  <SlotView slot={{ id, n: 1 }} size={52} onDown={() => onPickCreative(id)} />
+                <div key={id} className="cursor-pointer hover:brightness-[1.28] transition-[filter]">
+                  <SlotView slot={{ id, n: 1 }} size={50} onDown={() => onPickCreative(id)} />
                 </div>
               ))}
             </div>
             <div className="mt-4 flex justify-center">
-              <div className="flex gap-[3px] p-[3px] bg-black/40 border-2 border-black/70">
+              <div className="flex gap-[4px] p-[6px] mc-gui-inset">
                 {snap.hotbarIds.map((id, i) => (
                   <div key={i} onClick={() => onSelectSlot(i)} className="cursor-pointer">
-                    <SlotView slot={{ id, n: 1 }} size={46} highlight={i === snap.selected} />
+                    <SlotView slot={{ id, n: 1 }} size={46} selected={i === snap.selected} title={BLOCKS[id].name} />
                   </div>
                 ))}
               </div>
             </div>
           </>
         ) : (
-          <div className="flex gap-4 flex-col md:flex-row">
+          <div className="flex gap-4 flex-col md:flex-row items-start">
             <div className="flex-1 min-w-0">
-              {/* крафт */}
-              <div className="flex items-center justify-center mb-5">
-                <div
-                  className="grid gap-[3px]"
-                  style={{ gridTemplateColumns: `repeat(${gridSize}, 48px)` }}
-                >
-                  {Array.from({ length: gridSize * gridSize }, (_, i) => (
-                    <SlotView
-                      key={i}
-                      slot={snap.grid[i] ?? null}
-                      onDown={(right) => onClickSlot(100 + i, right)}
-                    />
-                  ))}
+              {/* верхний ряд: броня + крафт */}
+              <div className="flex items-center justify-center gap-5 mb-4 flex-wrap">
+                {kind === "inv" && (
+                  <div className="flex flex-col gap-[4px]">
+                    {snap.armor.map((s, i) => (
+                      <SlotView
+                        key={i}
+                        slot={s}
+                        size={46}
+                        ghost={getToolIconDataURL(ARMOR_KINDS[i], 0)}
+                        title={ARMOR_HINTS[i]}
+                        onDown={(right) => onClickSlot(200 + i, right)}
+                      />
+                    ))}
+                  </div>
+                )}
+
+                <div className="flex items-center">
+                  <div
+                    className="grid gap-[4px]"
+                    style={{ gridTemplateColumns: `repeat(${gridSize}, 46px)` }}
+                  >
+                    {Array.from({ length: gridSize * gridSize }, (_, i) => (
+                      <SlotView
+                        key={i}
+                        slot={snap.grid[i] ?? null}
+                        onDown={(right) => onClickSlot(100 + i, right)}
+                      />
+                    ))}
+                  </div>
+                  <Arrow big />
+                  <SlotView slot={snap.result ? { ...snap.result } : null} size={56} ghost={undefined} onDown={() => onCraftTake()} />
                 </div>
-                <Arrow />
-                <SlotView slot={snap.result ? { ...snap.result } : null} ghost onDown={() => onCraftTake()} />
               </div>
 
               {/* основной инвентарь */}
-              <div className="grid grid-cols-9 gap-[3px] justify-center mb-2">
+              <div className="grid grid-cols-9 gap-[4px] justify-center mb-[6px]">
                 {snap.main.map((s, i) => (
-                  <SlotView key={i} slot={s} size={46} onDown={(right) => onClickSlot(9 + i, right)} />
+                  <SlotView key={i} slot={s} size={44} onDown={(right) => onClickSlot(9 + i, right)} />
                 ))}
               </div>
-              <div className="h-[3px] bg-white/15 my-3" />
+              <div className="h-[2px] bg-[#9d9d9d] mb-[8px] mx-auto w-[88%]" />
               {/* хотбар */}
-              <div className="grid grid-cols-9 gap-[3px] justify-center">
+              <div className="grid grid-cols-9 gap-[4px] justify-center">
                 {snap.hotbar.map((s, i) => (
                   <SlotView
                     key={i}
                     slot={s}
-                    size={46}
-                    highlight={i === snap.selected}
+                    size={44}
+                    selected={i === snap.selected}
                     onDown={(right) => onClickSlot(i, right)}
                   />
                 ))}
               </div>
-              <p className="text-white/45 text-[12px] mt-3 text-center">
-                ЛКМ — взять / положить · ПКМ — взять половину или положить один
+              <p className="text-[#5a5a5a] text-[12px] mt-3 text-center">
+                ЛКМ — взять/положить · ПКМ — половина или по одному · броня надевается в левые слоты
               </p>
             </div>
 
             {/* книга рецептов */}
             {showRecipes && (
-              <div className="md:w-[300px] shrink-0 bg-black/35 border-2 border-black/60 p-3 md:max-h-[430px] overflow-y-auto">
-                <div className="font-display text-[8px] text-amber-300 mc-shadow mb-1">КРАФТ 2×2</div>
-                {recipes2.map((r) => <RecipeCard key={r.name} r={r} />)}
-                <div className="font-display text-[8px] text-amber-300 mc-shadow mt-4 mb-1">ВЕРСТАК 3×3</div>
-                {recipes3.map((r) => <RecipeCard key={r.name} r={r} />)}
-                <p className="text-white/45 text-[11px] mt-3 leading-snug">
-                  Верстак ставится в мире: кликните по нему ПКМ, чтобы открыть сетку 3×3.
+              <div className="md:w-[330px] shrink-0 mc-gui-inset p-3 md:max-h-[440px] overflow-y-auto">
+                <div className="font-display text-[8px] text-[#3f3f3f] mb-1">Крафт 2×2</div>
+                {recipes2.map((r) => <RecipeRow key={r.name} r={r} />)}
+                <div className="font-display text-[8px] text-[#3f3f3f] mt-4 mb-1">Верстак 3×3</div>
+                {recipes3.map((r) => <RecipeRow key={r.name} r={r} />)}
+                <p className="text-[#5a5a5a] text-[11px] mt-3 leading-snug">
+                  Верстак ставится в мире — кликни по нему ПКМ. Топор быстрее рубит дерево,
+                  лопата — землю и песок, кирка ломает камень и руды.
                 </p>
               </div>
             )}
@@ -225,10 +263,7 @@ export function InventoryScreen({
 
       {/* стек в курсоре */}
       {snap.cursor && (
-        <div
-          className="fixed z-50 pointer-events-none"
-          style={{ left: mouse.x - 18, top: mouse.y - 18 }}
-        >
+        <div className="fixed z-50 pointer-events-none" style={{ left: mouse.x - 18, top: mouse.y - 18 }}>
           <img
             src={itemIcon(snap.cursor.id)}
             alt=""

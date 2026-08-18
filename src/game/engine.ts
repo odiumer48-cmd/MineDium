@@ -6,8 +6,8 @@ import { getAtlasCanvas, getCrackCanvas, getTileCanvas, sampleTileColors } from 
 import { GameAudio } from "./audio";
 import {
   Inventory, matchRecipe, dropFor, CREATIVE_DEFAULT,
-  breakTime, canHarvest, isTool,
-  type Slot, type Stack,
+  breakTime, canHarvest, isTool, isArmor, parseTool, ARMOR_POINTS, itemTitle,
+  type Slot, type Stack, type Tool,
 } from "./inventory";
 import type { InvSave, PlayerSave, RestoreData } from "./save";
 
@@ -25,6 +25,8 @@ export interface HudData {
   flying: boolean;
   /** 1 — полдень, 0 — полночь */
   daylight: number;
+  /** очки надетой брони (для HUD) */
+  armorPoints: number;
 }
 
 export interface HotbarCell {
@@ -45,6 +47,9 @@ export interface InvSnapshot {
   cursor: Slot;
   hotbarIds: number[];
   selected: number;
+  /** 0 шлем · 1 нагрудник · 2 поножи · 3 ботинки */
+  armor: Slot[];
+  armorPoints: number;
 }
 
 export interface EngineCallbacks {
@@ -231,6 +236,8 @@ export class GameEngine {
       this.inv.main = iv.main.slice(0, 27);
       this.gridSize = iv.gridSize === 3 ? 3 : 2;
       this.inv.grid = iv.grid.slice(0, this.gridSize * this.gridSize);
+      this.inv.armor = (iv.armor ?? Array(4).fill(null)).slice(0, 4);
+      while (this.inv.armor.length < 4) this.inv.armor.push(null);
       if (config.mode === "creative" && iv.hotbarIds?.length) this.hotbarIds = iv.hotbarIds.slice(0, 9);
     } else {
       this.world.generate(config.type, config.seed);
@@ -406,9 +413,13 @@ export class GameEngine {
   }
 
   private currentBlockId(): number | null {
-    if (this.config.mode === "creative") return this.hotbarIds[this.slot];
+    if (this.config.mode === "creative") {
+      const id = this.hotbarIds[this.slot];
+      return BLOCKS[id] ? id : null;
+    }
     const s = this.inv.hotbar[this.slot];
-    if (!s || isTool(s.id)) return null; // с инструментом в руке блока нет
+    // с инструментом или бронёй в руке блока нет
+    if (!s || isTool(s.id) || isArmor(s.id) || !BLOCKS[s.id]) return null;
     return s.id;
   }
 
@@ -495,7 +506,24 @@ export class GameEngine {
       cursor: this.inv.cursor ? { ...this.inv.cursor } : null,
       hotbarIds: [...this.hotbarIds],
       selected: this.slot,
+      armor: this.inv.armor.map((s) => (s ? { ...s } : null)),
+      armorPoints: this.armorPoints(),
     });
+  }
+
+  /** Очки надетой брони (только целой) */
+  private armorPoints(): number {
+    let p = 0;
+    for (const s of this.inv.armor) if (s && (s.dur ?? 0) > 0) p += ARMOR_POINTS[s.id] ?? 0;
+    return p;
+  }
+
+  /** Инструмент в руке (null — голые руки) */
+  private heldTool(): Tool | null {
+    if (this.config.mode === "creative") return null;
+    const s = this.inv.hotbar[this.slot];
+    if (!s) return null;
+    return parseTool(s.id);
   }
 
   invClick(i: number, right: boolean) {
@@ -721,22 +749,16 @@ export class GameEngine {
     this.crackMesh.visible = false;
   }
 
-  /** Уровень кирки в руке (0 — рука) */
-  private heldToolTier(): number {
-    if (this.config.mode === "creative") return 99;
-    const s = this.inv.hotbar[this.slot];
-    return s?.tier ?? 0;
-  }
-
   /** Износ инструмента в руке */
   private wearTool() {
+    const tool = this.heldTool();
     const s = this.inv.hotbar[this.slot];
-    if (!s || s.tier == null) return;
+    if (!tool || !s) return;
     s.dur = (s.dur ?? 1) - 1;
     if (s.dur <= 0) {
       this.inv.hotbar[this.slot] = null;
       this.audio.toolBreak();
-      this.cb.onToast?.("Кирка сломалась!");
+      this.cb.onToast?.(`${itemTitle(s.id)} — сломался!`);
       this.emitInv();
       this.setHandBlock();
     }
@@ -751,11 +773,11 @@ export class GameEngine {
     this.swingT = 1;
     this.recoilT = 1;
     if (this.config.mode === "survival") {
-      const tier = this.heldToolTier();
-      if (canHarvest(def.minPick, tier)) {
+      const tool = this.heldTool();
+      if (canHarvest(def.minPick, tool)) {
         const drop = dropFor(hit.id);
         if (drop != null) this.spawnItem(hit.x + 0.5, hit.y + 0.4, hit.z + 0.5, drop);
-        if (tier > 0) this.wearTool();
+        if (tool) this.wearTool();
       } else if (def.minPick > 0) {
         this.cb.onToast?.("Нужна кирка — блок рассыпался");
       }
@@ -778,7 +800,7 @@ export class GameEngine {
 
     const m = this.mining;
     if (!m || m.x !== hit.x || m.y !== hit.y || m.z !== hit.z || m.id !== hit.id) {
-      const need = breakTime(def.hardness, def.minPick, this.heldToolTier());
+      const need = breakTime(def, this.heldTool());
       this.setMining({ x: hit.x, y: hit.y, z: hit.z, id: hit.id, t: 0, need: Math.max(0.08, need) });
     }
     const cur = this.mining!;
@@ -1007,7 +1029,30 @@ export class GameEngine {
     if (this.config.mode === "creative" || this.dead) return;
     if (this.dmgCd > 0 && cause !== "drown") return;
     this.dmgCd = 0.45;
-    this.health = Math.max(0, this.health - n);
+
+    // броня поглощает часть урона (1 очко = 4%) и изнашивается
+    const pts = this.armorPoints();
+    let dmg = n;
+    if (pts > 0 && cause !== "drown") {
+      dmg = Math.max(1, Math.round(n * (1 - Math.min(0.8, pts * 0.04))));
+      let broke = false;
+      for (let i = 0; i < this.inv.armor.length; i++) {
+        const s = this.inv.armor[i];
+        if (!s) continue;
+        s.dur = (s.dur ?? 0) - n;
+        if (s.dur <= 0) {
+          this.inv.armor[i] = null;
+          broke = true;
+        }
+      }
+      if (broke) {
+        this.audio.toolBreak();
+        this.cb.onToast?.("Броня разрушилась!");
+      }
+      this.emitInv();
+    }
+
+    this.health = Math.max(0, this.health - dmg);
     this.hurtT = 1;
     this.regenT = 0;
     if (this.health <= 0) {
@@ -1358,6 +1403,7 @@ export class GameEngine {
         grid: this.inv.grid.map((s) => (s ? { ...s } : null)),
         gridSize: this.gridSize,
         hotbarIds: [...this.hotbarIds],
+        armor: this.inv.armor.map((s) => (s ? { ...s } : null)),
       },
     };
   }
@@ -1376,6 +1422,7 @@ export class GameEngine {
       dead: this.dead,
       flying: this.flying && this.config.mode === "creative",
       daylight: this.daylight,
+      armorPoints: this.armorPoints(),
     });
   }
 

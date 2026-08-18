@@ -5,7 +5,7 @@ import { PauseMenu } from "./PauseMenu";
 import { HelpOverlay } from "./HelpOverlay";
 import { InventoryScreen } from "./InventoryScreen";
 import { BLOCKS, WORLD_TYPES, type WorldConfig } from "../game/blocks";
-import { CREATIVE_DEFAULT, PICK_MAX_DUR, isTool } from "../game/inventory";
+import { CREATIVE_DEFAULT, TOOL_DUR, isTool, parseTool } from "../game/inventory";
 import { encodeBlocks, saveWorld, type RestoreData } from "../game/save";
 
 export interface WorldMeta {
@@ -27,6 +27,7 @@ type InvKind = null | "inv" | "bench" | "palette";
 const EMPTY_HUD: HudData = {
   fps: 0, x: 0, y: 0, z: 0, underwater: false,
   mode: "creative", health: 20, air: 10, hurtT: 0, dead: false, flying: false, daylight: 1,
+  armorPoints: 0,
 };
 
 export function GameScreen({ config, meta, restore, onError, onExit }: Props) {
@@ -167,8 +168,9 @@ export function GameScreen({ config, meta, restore, onError, onExit }: Props) {
         ? snap.hotbarIds.map((id) => ({ id, count: null }))
         : snap.hotbar.map((s) => {
             if (!s) return { id: 0, count: null };
-            if (isTool(s.id)) {
-              const max = PICK_MAX_DUR[s.tier ?? 1];
+            const tool = parseTool(s.id);
+            if (tool) {
+              const max = TOOL_DUR[tool.kind][tool.tier] || 60;
               return { id: s.id, count: null, dur: s.dur, maxDur: max };
             }
             return { id: s.id, count: s.n };

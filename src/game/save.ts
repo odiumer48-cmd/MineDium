@@ -15,6 +15,8 @@ export interface InvSave {
   grid: Slot[];
   gridSize: 2 | 3;
   hotbarIds: number[];
+  /** 0 шлем · 1 нагрудник · 2 поножи · 3 ботинки (может отсутствовать в старых сохранениях) */
+  armor?: Slot[];
 }
 
 export interface WorldRecord {
