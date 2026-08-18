@@ -27,7 +27,7 @@ type InvKind = null | "inv" | "bench" | "palette";
 const EMPTY_HUD: HudData = {
   fps: 0, x: 0, y: 0, z: 0, underwater: false,
   mode: "creative", health: 20, air: 10, hurtT: 0, dead: false, flying: false, daylight: 1,
-  armorPoints: 0,
+  armorPoints: 0, hunger: 20, camMode: 0,
 };
 
 export function GameScreen({ config, meta, restore, onError, onExit }: Props) {
@@ -209,7 +209,7 @@ export function GameScreen({ config, meta, restore, onError, onExit }: Props) {
               <p className="font-body text-[14px] text-white/90 leading-relaxed">
                 Кликните по миру, чтобы захватить курсор.{" "}
                 <span className="text-white/55 text-[12px]">
-                  Удерживайте ЛКМ — копать · E — инвентарь · Esc — пауза · M — музыка · мир сохраняется сам.
+                  Удерживайте ЛКМ — копать · E — инвентарь · T — камера · C — зум · Esc — пауза · мир сохраняется сам.
                 </span>
               </p>
             )}

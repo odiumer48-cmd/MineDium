@@ -269,6 +269,34 @@ export class GameAudio {
     this.blip(180, 120, 0.06, 0.08, "square");
   }
 
+  /** Кусание еды */
+  eat() {
+    this.noiseBurst(1200 + Math.random() * 400, 2, 0.05, 0.13);
+    this.blip(240, 180, 0.04, 0.05, "square");
+  }
+
+  /** Доел */
+  eatDone() {
+    this.blip(300, 170, 0.14, 0.1, "sine");
+    this.noiseBurst(500, 1, 0.08, 0.08);
+  }
+
+  /** Мобу больно */
+  mobHurt() {
+    this.blip(300 + Math.random() * 60, 140, 0.1, 0.13, "square");
+  }
+
+  /** Моб погиб */
+  mobDeath() {
+    this.blip(210, 55, 0.22, 0.11, "sawtooth");
+  }
+
+  /** Выстрел из лука */
+  bow() {
+    this.noiseBurst(2600, 3.5, 0.09, 0.14);
+    this.blip(900, 300, 0.07, 0.05, "triangle");
+  }
+
   splash() {
     this.noiseBurst(820 + Math.random() * 200, 0.7, 0.28, 0.34);
     this.blip(340, 130, 0.22, 0.1, "sine");

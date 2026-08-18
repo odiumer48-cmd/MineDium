@@ -24,6 +24,22 @@ function Heart({ kind }: { kind: "full" | "half" | "empty" }) {
   );
 }
 
+function Drumstick({ kind }: { kind: "full" | "half" | "empty" }) {
+  return (
+    <svg width="18" height="18" viewBox="0 0 9 9" shapeRendering="crispEdges">
+      {/* кость */}
+      <rect x="0" y="6" width="2" height="2" fill="#f0ead8" />
+      <rect x="1" y="5" width="2" height="2" fill="#e0d8c4" />
+      {/* мясо */}
+      <rect x="2" y="1" width="5" height="5" fill={kind === "empty" ? "#3a2420" : "#a86838"} />
+      <rect x="3" y="0" width="4" height="1" fill={kind === "empty" ? "#3a2420" : "#a86838"} />
+      <rect x="2" y="6" width="4" height="1" fill={kind === "empty" ? "#3a2420" : "#a86838"} />
+      {kind !== "empty" && <rect x="3" y="1" width="2" height="2" fill="#d09058" />}
+      {kind === "half" && <rect x="5" y="1" width="2" height="5" fill="#3a2420" />}
+    </svg>
+  );
+}
+
 function BubbleIcon({ on }: { on: boolean }) {
   return (
     <svg width="16" height="16" viewBox="0 0 6 6" shapeRendering="crispEdges">
@@ -56,6 +72,11 @@ export function Hud({ hud, hotbar, selected, toast }: Props) {
   }
   const bubbles = [];
   for (let i = 0; i < 10; i++) bubbles.push(<BubbleIcon key={i} on={hud.air > i} />);
+  const food = [];
+  for (let i = 0; i < 10; i++) {
+    const v = hud.hunger - i * 2;
+    food.push(<Drumstick key={i} kind={v >= 2 ? "full" : v >= 1 ? "half" : "empty"} />);
+  }
 
   const day = hud.daylight > 0.45;
 
@@ -140,8 +161,11 @@ export function Hud({ hud, hotbar, selected, toast }: Props) {
           )}
           <div className="w-[486px] max-w-[92vw] flex items-end justify-between px-1">
             <div className="flex gap-[1px] drop-shadow-[1px_1px_0_rgba(0,0,0,0.9)]">{hearts}</div>
-            <div className="flex gap-[1px] drop-shadow-[1px_1px_0_rgba(0,0,0,0.9)]">
-              {hud.air < 10 ? bubbles : null}
+            <div className="flex flex-col items-end gap-[2px]">
+              <div className="flex gap-[1px] drop-shadow-[1px_1px_0_rgba(0,0,0,0.9)] h-[16px]">
+                {hud.air < 10 ? bubbles : null}
+              </div>
+              <div className="flex gap-[1px] drop-shadow-[1px_1px_0_rgba(0,0,0,0.9)]">{food}</div>
             </div>
           </div>
         </div>

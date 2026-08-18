@@ -5,7 +5,7 @@ import {
   MOSSY_COBBLE, OBSIDIAN, PLANKS, SAND, SANDSTONE, SNOW, SPRUCE_LEAVES, STONE, STONE_BRICK,
   type BlockDef, type SoundKind,
 } from "./blocks";
-import { getTileDataURL, getToolIconDataURL, type ItemIconKind } from "./textures";
+import { getTileDataURL, getToolIconDataURL, getFoodIconDataURL, type ItemIconKind } from "./textures";
 
 export interface Stack {
   id: number;
@@ -17,6 +17,28 @@ export interface Stack {
 }
 export type Slot = Stack | null;
 export const STACK_MAX = 64;
+
+// ================= ЕДА =================
+export const APPLE = 201;
+export const PORK = 202;
+export const BEEF = 203;
+export const CHICKEN = 204;
+
+export const FOOD_VALUE: Record<number, number> = {
+  [APPLE]: 4,
+  [PORK]: 6,
+  [BEEF]: 8,
+  [CHICKEN]: 4,
+};
+
+const FOOD_NAMES: Record<number, string> = {
+  [APPLE]: "Яблоко",
+  [PORK]: "Свинина",
+  [BEEF]: "Говядина",
+  [CHICKEN]: "Курятина",
+};
+
+export const isFood = (id: number) => id >= APPLE && id <= CHICKEN;
 
 // ================= ИНСТРУМЕНТЫ =================
 export type ToolKind = "pickaxe" | "axe" | "shovel" | "sword";
@@ -99,6 +121,7 @@ export function breakTime(def: BlockDef, tool: Tool | null): number {
 
 // ================= ИКОНКИ И НАЗВАНИЯ =================
 export function itemIcon(id: number): string {
+  if (isFood(id)) return getFoodIconDataURL(id - APPLE);
   const tool = parseTool(id);
   if (tool) return getToolIconDataURL(tool.kind, tool.tier);
   if (isArmor(id)) return getToolIconDataURL(ARMOR_ICON_KIND[id] as never, 0);
@@ -108,6 +131,7 @@ const ARMOR_ICON_KIND: Record<number, string> = {
   1100: "helmet", 1101: "chest", 1102: "legs", 1103: "boots",
 };
 export function itemTitle(id: number): string {
+  if (isFood(id)) return FOOD_NAMES[id] ?? "Еда";
   const tool = parseTool(id);
   if (tool) {
     const base = TOOL_NAMES[tool.kind];

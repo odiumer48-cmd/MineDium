@@ -7,6 +7,8 @@ export interface PlayerSave {
   health: number; air: number;
   flying: boolean;
   slot: number;
+  /** 0..20 (может отсутствовать в старых сохранениях) */
+  hunger?: number;
 }
 
 export interface InvSave {

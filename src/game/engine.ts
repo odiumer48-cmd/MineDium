@@ -1,12 +1,16 @@
 import * as THREE from "three";
 import { CHUNK, SEA_LEVEL, World } from "./world";
-import { AIR, BLOCKS, CRAFTING_TABLE, FURNACE, WATER, type GameMode, type WorldConfig } from "./blocks";
+import {
+  AIR, BLOCKS, CRAFTING_TABLE, FURNACE, LEAVES, SPRUCE_LEAVES, WATER,
+  type GameMode, type WorldConfig,
+} from "./blocks";
+import { MobManager } from "./mobs";
 import { buildChunkMeshes } from "./mesher";
 import { getAtlasCanvas, getCrackCanvas, getTileCanvas, sampleTileColors } from "./textures";
 import { GameAudio } from "./audio";
 import {
   Inventory, matchRecipe, dropFor, CREATIVE_DEFAULT,
-  breakTime, canHarvest, isTool, isArmor, parseTool, ARMOR_POINTS, itemTitle,
+  breakTime, canHarvest, isTool, isFood, FOOD_VALUE, APPLE, itemIcon, isArmor, parseTool, ARMOR_POINTS, itemTitle,
   type Slot, type Stack, type Tool,
 } from "./inventory";
 import type { InvSave, PlayerSave, RestoreData } from "./save";
@@ -27,6 +31,10 @@ export interface HudData {
   daylight: number;
   /** очки надетой брони (для HUD) */
   armorPoints: number;
+  /** сытость 0..20 */
+  hunger: number;
+  /** 0 от первого · 1 спереди · 2 сзади */
+  camMode: number;
 }
 
 export interface HotbarCell {
@@ -85,13 +93,18 @@ const SKY = 0x9fc6e8;
 const WATER_FOG = 0x173f8c;
 const MAX_HEALTH = 20;
 const MAX_AIR = 10;
+const MAX_HUNGER = 20;
 const DAY_LEN = 240;
 
 const DEATH_CAUSES: Record<string, string> = {
   drown: "Вы утонули",
   fall: "Вы разбились при падении",
   void: "Вы выпали из мира",
+  mob: "Вас убил моб",
+  starve: "Вы умерли от голода",
 };
+
+export const CAM_MODE_NAMES = ["От первого лица", "От третьего (спереди)", "От третьего (сзади)"];
 
 const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
 
@@ -152,6 +165,26 @@ export class GameEngine {
   private crackMat!: THREE.MeshBasicMaterial;
   private crackTexs: THREE.Texture[] = [];
   private digTickT = 0;
+  private meleeCd = 0;
+
+  // камера и зум
+  private camMode = 0;
+  private zoomHeld = false;
+  private playerModel!: THREE.Group;
+  private playerParts!: { legs: THREE.Object3D[]; arms: THREE.Object3D[] };
+
+  // мобы
+  private mobMgr!: MobManager;
+
+  // еда и голод
+  private hunger = MAX_HUNGER;
+  private saturation = MAX_HUNGER;
+  private starveT = 0;
+  private eatingT = 0;
+  private eatTickT = 0;
+  private rmbHeld = false;
+  private handFood!: THREE.Mesh;
+  private handFoodTexs = new Map<number, THREE.Texture>();
 
   // эффекты
   private highlight: THREE.LineSegments;
@@ -229,6 +262,8 @@ export class GameEngine {
       this.pitch = p.pitch;
       this.health = p.health;
       this.air = p.air;
+      this.hunger = typeof p.hunger === "number" ? p.hunger : MAX_HUNGER;
+      this.saturation = this.hunger;
       this.slot = Math.max(0, Math.min(8, p.slot));
       if (config.mode === "creative") this.flying = p.flying;
       const iv = restore.inv;
@@ -298,7 +333,12 @@ export class GameEngine {
 
     this.buildSkyDecor();
     this.buildHand();
+    this.buildPlayerModel();
     this.setHandBlock();
+
+    // мобы
+    this.mobMgr = new MobManager(this.scene);
+    this.mobMgr.seed(this.world, this.pos);
 
     // события
     window.addEventListener("resize", this.onResize);
@@ -409,7 +449,58 @@ export class GameEngine {
     this.handMesh.position.set(0.55, -0.52, -0.85);
     this.handMesh.rotation.set(0.12, -0.55, 0);
     this.handGroup.add(this.handMesh);
+    // еда в руке — плоская иконка
+    this.handFood = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.42, 0.42),
+      new THREE.MeshBasicMaterial({ transparent: true, alphaTest: 0.3, side: THREE.DoubleSide }),
+    );
+    this.handFood.position.set(0.5, -0.46, -0.8);
+    this.handFood.rotation.set(0.1, -0.4, 0);
+    this.handFood.visible = false;
+    this.handGroup.add(this.handFood);
     this.camera.add(this.handGroup);
+  }
+
+  /** «Стив» для вида от третьего лица */
+  private buildPlayerModel() {
+    const g = new THREE.Group();
+    const mk = (w: number, h: number, d: number, color: number) => {
+      const m = new THREE.Mesh(
+        new THREE.BoxGeometry(w, h, d),
+        new THREE.MeshBasicMaterial({ color: new THREE.Color(color).multiplyScalar(0.98) }),
+      );
+      return m;
+    };
+    const limbMk = (w: number, h: number, d: number, color: number) => {
+      const geo = new THREE.BoxGeometry(w, h, d);
+      geo.translate(0, -h / 2, 0);
+      return new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color }));
+    };
+    const head = mk(0.48, 0.48, 0.48, 0xd29b68);
+    head.position.set(0, 1.56, 0);
+    const hair = mk(0.49, 0.14, 0.49, 0x4a3320);
+    hair.position.set(0, 1.74, 0);
+    const body = mk(0.48, 0.6, 0.24, 0x2a8f8f);
+    body.position.set(0, 1.02, 0);
+    g.add(head, hair, body);
+    const arms: THREE.Object3D[] = [];
+    const legs: THREE.Object3D[] = [];
+    for (const x of [-0.34, 0.34]) {
+      const a = limbMk(0.2, 0.66, 0.2, 0xd29b68);
+      a.position.set(x, 1.28, 0);
+      g.add(a);
+      arms.push(a);
+    }
+    for (const x of [-0.13, 0.13]) {
+      const l = limbMk(0.22, 0.72, 0.22, 0x4a4a9e);
+      l.position.set(x, 0.72, 0);
+      g.add(l);
+      legs.push(l);
+    }
+    g.visible = false;
+    this.scene.add(g);
+    this.playerModel = g;
+    this.playerParts = { legs, arms };
   }
 
   private currentBlockId(): number | null {
@@ -427,8 +518,29 @@ export class GameEngine {
     const id = this.currentBlockId();
     if (id == null) {
       this.handMesh.visible = false;
+      // еда в руке (выживание)
+      const s = this.inv.hotbar[this.slot];
+      if (this.config.mode === "survival" && s && isFood(s.id)) {
+        let tex = this.handFoodTexs.get(s.id);
+        if (!tex) {
+          const img = new Image();
+          img.src = itemIcon(s.id);
+          tex = new THREE.Texture(img);
+          img.onload = () => { tex!.needsUpdate = true; };
+          tex.magFilter = THREE.NearestFilter;
+          tex.minFilter = THREE.NearestFilter;
+          tex.colorSpace = THREE.SRGBColorSpace;
+          this.handFoodTexs.set(s.id, tex);
+        }
+        (this.handFood.material as THREE.MeshBasicMaterial).map = tex;
+        (this.handFood.material as THREE.MeshBasicMaterial).needsUpdate = true;
+        this.handFood.visible = true;
+      } else {
+        this.handFood.visible = false;
+      }
       return;
     }
+    this.handFood.visible = false;
     this.handMesh.visible = true;
     const def = BLOCKS[id];
     let tex = this.handTextures.get(id);
@@ -575,6 +687,9 @@ export class GameEngine {
     this.keys.clear();
     this.drag.active = false;
     this.lmbHeld = false;
+    this.rmbHeld = false;
+    this.eatingT = 0;
+    this.zoomHeld = false;
     if (this.mining) this.setMining(null);
     if (p) {
       if (document.pointerLockElement === this.canvas) document.exitPointerLock();
@@ -589,6 +704,10 @@ export class GameEngine {
     this.vel.set(0, 0, 0);
     this.health = MAX_HEALTH;
     this.air = MAX_AIR;
+    this.hunger = MAX_HUNGER;
+    this.saturation = MAX_HUNGER;
+    this.starveT = 0;
+    this.eatingT = 0;
     this.drownTimer = 0;
     this.hurtT = 0;
     this.fallFrom = null;
@@ -609,6 +728,8 @@ export class GameEngine {
     this.locked = document.pointerLockElement === this.canvas;
     this.drag.active = false;
     this.lmbHeld = false;
+    this.rmbHeld = false;
+    this.eatingT = 0;
     if (this.mining) this.setMining(null);
     if (this.locked) this.audio.ensure();
     this.cb.onLock(this.locked);
@@ -643,10 +764,18 @@ export class GameEngine {
       }
       return;
     }
-    if (e.button === 2) this.placeBlock();
+    if (e.button === 2) {
+      this.rmbHeld = true;
+      this.placeBlock();
+    }
   };
 
   private onMouseUp = (e: MouseEvent) => {
+    if (e.button === 2) {
+      this.rmbHeld = false;
+      this.eatingT = 0;
+      return;
+    }
     if (e.button !== 0) return;
     this.lmbHeld = false;
     this.setMining(null);
@@ -677,6 +806,11 @@ export class GameEngine {
       this.flying = !this.flying;
       this.vel.y = 0;
     }
+    if (e.code === "KeyT" && !e.repeat) {
+      this.camMode = (this.camMode + 1) % 3;
+      this.cb.onToast?.(`Камера: ${CAM_MODE_NAMES[this.camMode]}`);
+    }
+    if (e.code === "KeyC") this.zoomHeld = true;
     if (e.code === "KeyM") {
       const on = this.audio.toggleMusic();
       this.cb.onToast?.(on ? "Музыка: вкл" : "Музыка: выкл");
@@ -684,7 +818,10 @@ export class GameEngine {
     if (e.code === "KeyP") this.cb.onPauseRequest();
   };
 
-  private onKeyUp = (e: KeyboardEvent) => this.keys.delete(e.code);
+  private onKeyUp = (e: KeyboardEvent) => {
+    this.keys.delete(e.code);
+    if (e.code === "KeyC") this.zoomHeld = false;
+  };
 
   private onResize = () => {
     this.camera.aspect = window.innerWidth / window.innerHeight;
@@ -777,6 +914,9 @@ export class GameEngine {
       if (canHarvest(def.minPick, tool)) {
         const drop = dropFor(hit.id);
         if (drop != null) this.spawnItem(hit.x + 0.5, hit.y + 0.4, hit.z + 0.5, drop);
+        else if ((hit.id === LEAVES || hit.id === SPRUCE_LEAVES) && Math.random() < 0.09) {
+          this.spawnItem(hit.x + 0.5, hit.y + 0.4, hit.z + 0.5, APPLE); // яблоко с листвы
+        }
         if (tool) this.wearTool();
       } else if (def.minPick > 0) {
         this.cb.onToast?.("Нужна кирка — блок рассыпался");
@@ -786,6 +926,31 @@ export class GameEngine {
 
   /** Копание удержанием ЛКМ (только выживание) */
   private updateMining(dt: number) {
+    // ближний бой по мобам
+    this.meleeCd = Math.max(0, this.meleeCd - dt);
+    if (this.lmbHeld && !this.paused && !this.dead) {
+      const dir = this.camera.getWorldDirection(new THREE.Vector3());
+      const mob = this.mobMgr.hitTest(this.camera.position, dir, 3.8);
+      if (mob) {
+        this.setMining(null);
+        this.swingT = Math.max(this.swingT, 1);
+        this.recoilT = 1;
+        if (this.meleeCd <= 0) {
+          this.meleeCd = 0.4;
+          const tool = this.heldTool();
+          const dmg = tool && tool.kind === "sword" ? 3 + tool.tier * 2 : 1;
+          this.mobMgr.hurt(mob, dmg, this.pos);
+          this.audio.mobHurt();
+          this.spawnBlood(
+            mob.group.position.x,
+            mob.group.position.y + mob.def.h * 0.6,
+            mob.group.position.z,
+          );
+        }
+        return;
+      }
+    }
+
     const active =
       this.lmbHeld && !this.paused && !this.dead &&
       !(this.drag.active && this.drag.moved > 8);
@@ -836,6 +1001,11 @@ export class GameEngine {
       this.cb.onBench();
       return;
     }
+    // еда в руке — блок не ставим (поедание идёт удержанием ПКМ)
+    if (this.config.mode === "survival") {
+      const s = this.inv.hotbar[this.slot];
+      if (s && isFood(s.id)) return;
+    }
     const id = this.currentBlockId();
     if (id == null) {
       this.audio.deny();
@@ -862,20 +1032,66 @@ export class GameEngine {
     }
   }
 
+  // ---------- еда ----------
+  /** Поедание удержанием ПКМ, когда в руке еда */
+  private updateEating(dt: number) {
+    if (this.config.mode !== "survival" || this.dead || this.paused) {
+      this.eatingT = 0;
+      return;
+    }
+    const s = this.inv.hotbar[this.slot];
+    const canEat = s && isFood(s.id) && this.rmbHeld && this.hunger < 19.5;
+    if (!canEat) {
+      this.eatingT = 0;
+      this.eatTickT = 0;
+      return;
+    }
+    this.eatingT += dt;
+    this.eatTickT -= dt;
+    if (this.eatTickT <= 0) {
+      this.eatTickT = 0.22;
+      this.audio.eat();
+      this.swingT = Math.max(this.swingT, 0.55);
+      this.spawnCrumbs();
+    }
+    if (this.eatingT >= 1.1) {
+      this.eatingT = 0;
+      const val = FOOD_VALUE[s.id] ?? 4;
+      this.hunger = Math.min(MAX_HUNGER, this.hunger + val);
+      this.saturation = Math.min(MAX_HUNGER, this.saturation + val);
+      this.inv.consumeHotbar(this.slot);
+      this.audio.eatDone();
+      this.cb.onToast?.("Сытость +" + val);
+      this.emitInv();
+      this.setHandBlock();
+    }
+  }
+
   // ---------- дроп предметов ----------
+  private itemTexFor(id: number): THREE.Texture {
+    let tex = this.itemTexs.get(id);
+    if (tex) return tex;
+    if (BLOCKS[id]) {
+      tex = new THREE.CanvasTexture(getTileCanvas(BLOCKS[id].tiles[2]));
+    } else {
+      // еда и прочие неблочные предметы — иконка через Image
+      const img = new Image();
+      img.src = itemIcon(id);
+      tex = new THREE.Texture(img);
+      img.onload = () => { tex!.needsUpdate = true; };
+    }
+    tex.magFilter = THREE.NearestFilter;
+    tex.minFilter = THREE.NearestFilter;
+    tex.generateMipmaps = false;
+    tex.colorSpace = THREE.SRGBColorSpace;
+    this.itemTexs.set(id, tex);
+    return tex;
+  }
+
   private itemMat(id: number): THREE.MeshBasicMaterial {
     let m = this.itemMats.get(id);
     if (!m) {
-      let tex = this.itemTexs.get(id);
-      if (!tex) {
-        tex = new THREE.CanvasTexture(getTileCanvas(BLOCKS[id].tiles[2]));
-        tex.magFilter = THREE.NearestFilter;
-        tex.minFilter = THREE.NearestFilter;
-        tex.generateMipmaps = false;
-        tex.colorSpace = THREE.SRGBColorSpace;
-        this.itemTexs.set(id, tex);
-      }
-      m = new THREE.MeshBasicMaterial({ map: tex, alphaTest: 0.4 });
+      m = new THREE.MeshBasicMaterial({ map: this.itemTexFor(id), alphaTest: 0.4 });
       this.itemMats.set(id, m);
     }
     return m;
@@ -1002,6 +1218,59 @@ export class GameEngine {
       life: 0, max: 0.7 + Math.random() * 0.5,
       r: 0.55, g: 0.72, b: 1.0,
     });
+  }
+
+  private spawnBlood(x: number, y: number, z: number) {
+    for (let i = 0; i < 10; i++) {
+      if (this.particles.length >= MAX_PARTICLES) this.particles.shift();
+      this.particles.push({
+        x: x + (Math.random() - 0.5) * 0.5,
+        y: y + (Math.random() - 0.5) * 0.5,
+        z: z + (Math.random() - 0.5) * 0.5,
+        vx: (Math.random() - 0.5) * 3.4,
+        vy: 1.2 + Math.random() * 2.6,
+        vz: (Math.random() - 0.5) * 3.4,
+        life: 0, max: 0.4 + Math.random() * 0.3,
+        r: 0.72 + Math.random() * 0.2, g: 0.05, b: 0.05,
+      });
+    }
+  }
+
+  private spawnFlame(x: number, y: number, z: number) {
+    for (let i = 0; i < 5; i++) {
+      if (this.particles.length >= MAX_PARTICLES) this.particles.shift();
+      const hot = Math.random() < 0.4;
+      this.particles.push({
+        x: x + (Math.random() - 0.5) * 0.6,
+        y: y + (Math.random() - 0.5) * 0.5,
+        z: z + (Math.random() - 0.5) * 0.6,
+        vx: (Math.random() - 0.5) * 0.7,
+        vy: 1.4 + Math.random() * 1.6,
+        vz: (Math.random() - 0.5) * 0.7,
+        life: 0, max: 0.35 + Math.random() * 0.3,
+        r: hot ? 1.0 : 0.95, g: hot ? 0.75 : 0.42, b: hot ? 0.2 : 0.08,
+      });
+    }
+  }
+
+  private spawnCrumbs() {
+    const d = this.camera.getWorldDirection(new THREE.Vector3());
+    const bx = this.camera.position.x + d.x * 0.55;
+    const by = this.camera.position.y + d.y * 0.55 - 0.12;
+    const bz = this.camera.position.z + d.z * 0.55;
+    for (let i = 0; i < 3; i++) {
+      if (this.particles.length >= MAX_PARTICLES) this.particles.shift();
+      this.particles.push({
+        x: bx + (Math.random() - 0.5) * 0.12,
+        y: by + (Math.random() - 0.5) * 0.12,
+        z: bz + (Math.random() - 0.5) * 0.12,
+        vx: (Math.random() - 0.5) * 1.4 + d.x,
+        vy: -0.6 - Math.random() * 0.8,
+        vz: (Math.random() - 0.5) * 1.4 + d.z,
+        life: 0, max: 0.45 + Math.random() * 0.25,
+        r: 0.62, g: 0.4, b: 0.22,
+      });
+    }
   }
 
   private updateParticles(dt: number) {
@@ -1247,12 +1516,34 @@ export class GameEngine {
       this.drownTimer = 0;
     }
 
-    // регенерация
-    if (this.config.mode === "survival" && this.health > 0 && this.health < MAX_HEALTH) {
-      this.regenT += dt;
-      if (this.regenT > 5) {
+    // голод и регенерация
+    if (this.config.mode === "survival") {
+      const movingH = wlen > 0.01;
+      let drain = movingH ? 0.055 : 0.014;
+      if (sprint && movingH) drain *= 2.2;
+      if (this.saturation > 0) {
+        this.saturation = Math.max(0, this.saturation - drain * dt * 2);
+      } else {
+        this.hunger = Math.max(0, this.hunger - drain * dt);
+      }
+      if (this.hunger <= 0) {
+        this.starveT += dt;
+        if (this.starveT >= 4) {
+          this.starveT = 0;
+          this.damage(1, "starve");
+        }
+      } else {
+        this.starveT = 0;
+      }
+      if (this.health > 0 && this.health < MAX_HEALTH && this.hunger >= 18) {
+        this.regenT += dt;
+        if (this.regenT >= 3) {
+          this.regenT = 0;
+          this.health = Math.min(MAX_HEALTH, this.health + 1);
+          this.saturation = Math.max(0, this.saturation - 1);
+        }
+      } else if (this.hunger < 18) {
         this.regenT = 0;
-        this.health = Math.min(MAX_HEALTH, this.health + 1);
       }
     }
     this.dmgCd = Math.max(0, this.dmgCd - dt);
@@ -1322,22 +1613,84 @@ export class GameEngine {
     this.hurtT = Math.max(0, this.hurtT - dt * 2.2);
 
     this.updatePlayer(dt);
+    this.updateEating(dt);
     this.updateMining(dt);
     this.updateItems(dt);
     this.updateParticles(dt);
     this.updateSky(dt);
     this.audio.update();
 
-    // камера
+    // мобы
+    this.mobMgr.update(dt, this.world, {
+      playerPos: this.pos,
+      daylight: this.daylight,
+      damagePlayer: (n) => this.damage(n, "mob"),
+      drop: (id, n, x, y, z) => {
+        for (let i = 0; i < n; i++) {
+          this.spawnItem(x + (Math.random() - 0.5) * 0.5, y, z + (Math.random() - 0.5) * 0.5, id);
+        }
+      },
+      flame: (x, y, z) => this.spawnFlame(x, y, z),
+      sound: (k) => {
+        if (k === "hurt") this.audio.mobHurt();
+        else if (k === "death") this.audio.mobDeath();
+        else this.audio.bow();
+      },
+    });
+
+    // камера (режимы + плавный зум)
     this.recoilT = Math.max(0, this.recoilT - dt * 5);
     this.landDip = Math.max(0, this.landDip - dt * 3.2);
+    const targetFov = this.zoomHeld ? 26 : 74;
+    if (Math.abs(this.camera.fov - targetFov) > 0.05) {
+      this.camera.fov += (targetFov - this.camera.fov) * Math.min(1, 11 * dt);
+      this.camera.updateProjectionMatrix();
+    }
     const bobY = this.onGround ? Math.sin(this.bobPhase * 2) * 0.045 : 0;
-    this.camera.position.set(this.pos.x, this.pos.y + 1.62 + bobY - this.landDip * 0.1, this.pos.z);
-    this.camera.rotation.set(
-      this.pitch + Math.sin(this.recoilT * Math.PI) * 0.045 - this.landDip * 0.08,
-      this.yaw,
-      0,
-    );
+    const eyeX = this.pos.x;
+    const eyeY = this.pos.y + 1.62 + bobY - this.landDip * 0.1;
+    const eyeZ = this.pos.z;
+    const pitchR = this.pitch + Math.sin(this.recoilT * Math.PI) * 0.045 - this.landDip * 0.08;
+    const cp = Math.cos(pitchR);
+    const dx = -Math.sin(this.yaw) * cp;
+    const dy = Math.sin(pitchR);
+    const dz = -Math.cos(this.yaw) * cp;
+
+    if (this.camMode === 0) {
+      this.camera.position.set(eyeX, eyeY, eyeZ);
+      this.camera.rotation.set(pitchR, this.yaw, 0);
+      this.playerModel.visible = false;
+      this.handGroup.visible = true;
+    } else {
+      const sign = this.camMode === 2 ? -1 : 1;
+      const maxD = this.camMode === 2 ? 4.3 : 3.4;
+      let d = maxD;
+      for (let t = 0.4; t <= maxD; t += 0.2) {
+        if (this.solidAtPoint(eyeX + dx * sign * t, eyeY + dy * sign * t, eyeZ + dz * sign * t)) {
+          d = Math.max(0.4, t - 0.2);
+          break;
+        }
+      }
+      this.camera.position.set(eyeX + dx * sign * d, eyeY + dy * sign * d, eyeZ + dz * sign * d);
+      if (this.camMode === 2) {
+        this.camera.rotation.set(pitchR, this.yaw, 0);
+      } else {
+        this.camera.lookAt(eyeX, eyeY - 0.15, eyeZ);
+      }
+      this.playerModel.visible = !this.dead;
+      this.handGroup.visible = false;
+    }
+
+    // модель игрока (позиция и анимация)
+    this.playerModel.position.set(this.pos.x, this.pos.y, this.pos.z);
+    this.playerModel.rotation.y = this.yaw + Math.PI;
+    const limbSw = Math.sin(this.bobPhase) * 0.75;
+    if (this.playerParts.legs[0]) {
+      this.playerParts.legs[0].rotation.x = limbSw;
+      this.playerParts.legs[1].rotation.x = -limbSw;
+      this.playerParts.arms[0].rotation.x = -limbSw * 0.7;
+      this.playerParts.arms[1].rotation.x = limbSw * 0.7;
+    }
 
     // рука
     this.swingT = Math.max(0, this.swingT - dt * 4.2);
@@ -1396,6 +1749,7 @@ export class GameEngine {
         yaw: this.yaw, pitch: this.pitch,
         health: this.health, air: this.air,
         flying: this.flying, slot: this.slot,
+        hunger: this.hunger,
       },
       inv: {
         hotbar: this.inv.hotbar.map((s) => (s ? { ...s } : null)),
@@ -1423,6 +1777,8 @@ export class GameEngine {
       flying: this.flying && this.config.mode === "creative",
       daylight: this.daylight,
       armorPoints: this.armorPoints(),
+      hunger: this.hunger,
+      camMode: this.camMode,
     });
   }
 
@@ -1450,6 +1806,8 @@ export class GameEngine {
     this.pGeo.dispose();
     this.atlasTex.dispose();
     for (const t of this.handTextures.values()) t.dispose();
+    for (const t of this.handFoodTexs.values()) t.dispose();
+    this.mobMgr.dispose();
     this.scene.traverse((o) => {
       const m = o as THREE.Mesh;
       if (m.geometry) m.geometry.dispose();

@@ -641,6 +641,64 @@ export function getToolIconDataURL(kind: ItemIconKind, tier: number): string {
   return url;
 }
 
+// ---------- иконки еды ----------
+const foodIconCache = new Map<number, string>();
+
+/** kind: 0 яблоко · 1 свинина · 2 говядина · 3 курятина */
+export function getFoodIconDataURL(kind: number): string {
+  const hit = foodIconCache.get(kind);
+  if (hit) return hit;
+  const c = document.createElement("canvas");
+  c.width = c.height = TILE;
+  const ctx = c.getContext("2d")!;
+  const px = (x: number, y: number, color: string) => {
+    if (x < 0 || y < 0 || x >= TILE || y >= TILE) return;
+    ctx.fillStyle = color;
+    ctx.fillRect(x, y, 1, 1);
+  };
+  const blob = (cx: number, cy: number, r: number, color: string) => {
+    for (let y = -r; y <= r; y++)
+      for (let x = -r; x <= r; x++)
+        if (x * x + y * y <= r * r + r * 0.6) px(cx + x, cy + y, color);
+  };
+  if (kind === 0) {
+    // яблоко
+    blob(8, 9, 5, "#d1352a");
+    blob(6, 8, 3, "#e8564a");
+    px(5, 7, "#ff9a8a");
+    px(7, 4, "#6d4c2a"); px(7, 3, "#6d4c2a");
+    px(8, 3, "#4a9a34"); px(9, 2, "#5cb444"); px(10, 2, "#4a9a34");
+  } else if (kind === 1) {
+    // свиная отбивная с косточкой
+    blob(6, 6, 3, "#f2e4d6");
+    px(4, 4, "#ffffff"); px(8, 4, "#ffffff");
+    blob(9, 9, 5, "#e89090");
+    blob(8, 8, 3, "#f2a8a0");
+    px(7, 7, "#f8c8c0");
+    px(12, 12, "#c96a68"); px(11, 13, "#c96a68");
+  } else if (kind === 2) {
+    // стейк
+    for (let y = 4; y <= 13; y++)
+      for (let x = 3; x <= 13; x++) {
+        const edge = x === 3 || x === 13 || y === 4 || y === 13;
+        if ((x - 8) * (x - 8) * 0.8 + (y - 8.5) * (y - 8.5) < 26)
+          px(x, y, edge ? "#f0d8c0" : "#a03828");
+      }
+    px(6, 7, "#c86050"); px(9, 9, "#c86050"); px(7, 11, "#c86050"); px(10, 7, "#c86050");
+    px(8, 8, "#e0a090");
+  } else {
+    // куриная ножка
+    blob(9, 7, 4, "#c89858");
+    blob(8, 6, 2, "#dcb070");
+    px(7, 5, "#e8c890");
+    for (let i = 0; i < 4; i++) px(5 - i, 10 + i, "#f2ecdc");
+    px(3, 14, "#ffffff"); px(2, 13, "#ffffff"); px(4, 14, "#ffffff"); px(2, 14, "#e0d8c8");
+  }
+  const url = c.toDataURL();
+  foodIconCache.set(kind, url);
+  return url;
+}
+
 // ---------- трещины разрушения (5 стадий) ----------
 const crackCache = new Map<number, HTMLCanvasElement>();
 
