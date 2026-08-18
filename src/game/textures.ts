@@ -1,7 +1,7 @@
 // Процедурный атлас пиксельных текстур 16x16 (в духе Classic 2009)
 export const TILE = 16;
 export const ATLAS_COLS = 8;
-export const ATLAS_ROWS = 4;
+export const ATLAS_ROWS = 5;
 
 export const T = {
   grassTop: 0,
@@ -35,6 +35,11 @@ export const T = {
   craftTop: 28,
   craftSide: 29,
   furnaceFront: 30,
+  birchLogSide: 31,
+  birchLogTop: 32,
+  spruceLeaves: 33,
+  cactusSide: 34,
+  cactusTop: 35,
 } as const;
 
 function mulberry32(seed: number) {
@@ -414,6 +419,65 @@ function paintAtlas(): HTMLCanvasElement {
         } else {
           px(T.furnaceFront, x, y, 122 + v, 122 + v, 124 + v);
         }
+      }
+  }
+  // 31 — берёза (бок): белая кора с тёмными штрихами
+  {
+    const rnd = mulberry32(341);
+    for (let y = 0; y < TILE; y++)
+      for (let x = 0; x < TILE; x++) {
+        const v = (rnd() - 0.5) * 12;
+        const streak = ((x * 7 + y * 3) % 19 < 2 && rnd() < 0.5) || ((y % 5 === 2) && rnd() < 0.16);
+        if (streak) px(T.birchLogSide, x, y, 58 + v, 54 + v, 50 + v);
+        else px(T.birchLogSide, x, y, 226 + v, 224 + v, 216 + v);
+      }
+  }
+  // 32 — берёза (верх)
+  {
+    const rnd = mulberry32(351);
+    for (let y = 0; y < TILE; y++)
+      for (let x = 0; x < TILE; x++) {
+        const v = (rnd() - 0.5) * 14;
+        const dx = x - 7.5, dy = y - 7.5;
+        const ring = Math.floor(Math.sqrt(dx * dx + dy * dy)) % 3 === 0;
+        if (ring) px(T.birchLogTop, x, y, 200 + v, 196 + v, 186 + v);
+        else px(T.birchLogTop, x, y, 226 + v, 222 + v, 212 + v);
+      }
+  }
+  // 33 — еловая листва (тёмная)
+  {
+    const rnd = mulberry32(361);
+    for (let y = 0; y < TILE; y++)
+      for (let x = 0; x < TILE; x++) {
+        const v = (rnd() - 0.5) * 26;
+        const dot = rnd() < 0.2 ? 16 : 0;
+        px(T.spruceLeaves, x, y, 30 + v * 0.7 + dot * 0.4, 74 + v + dot, 34 + v * 0.7 + dot * 0.4);
+      }
+  }
+  // 34 — кактус (бок): зелёные вертикальные рёбра
+  {
+    const rnd = mulberry32(371);
+    for (let y = 0; y < TILE; y++)
+      for (let x = 0; x < TILE; x++) {
+        const v = (rnd() - 0.5) * 14;
+        const edge = x === 0 || x === 15;
+        const ridge = x % 4 === 0 || x % 4 === 3;
+        const spine = y % 5 === 2 && x % 4 === 1;
+        if (edge) px(T.cactusSide, x, y, 40 + v * 0.5, 88 + v * 0.5, 34 + v * 0.5);
+        else if (spine) px(T.cactusSide, x, y, 210 + v, 216 + v, 180 + v);
+        else if (ridge) px(T.cactusSide, x, y, 58 + v, 116 + v, 46 + v);
+        else px(T.cactusSide, x, y, 84 + v, 152 + v, 62 + v);
+      }
+  }
+  // 35 — кактус (верх)
+  {
+    const rnd = mulberry32(381);
+    for (let y = 0; y < TILE; y++)
+      for (let x = 0; x < TILE; x++) {
+        const v = (rnd() - 0.5) * 14;
+        const border = x === 0 || y === 0 || x === 15 || y === 15;
+        if (border) px(T.cactusTop, x, y, 48 + v * 0.5, 96 + v * 0.5, 38 + v * 0.5);
+        else px(T.cactusTop, x, y, 92 + v, 158 + v, 66 + v);
       }
   }
   return c;

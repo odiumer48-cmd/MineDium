@@ -28,6 +28,9 @@ export const BOOKSHELF = 24;
 export const OBSIDIAN = 25;
 export const CRAFTING_TABLE = 26;
 export const FURNACE = 27;
+export const BIRCH_LOG = 28;
+export const SPRUCE_LEAVES = 29;
+export const CACTUS = 30;
 
 export type SoundKind = "soft" | "hard" | "wood" | "plant" | "glass" | "sand";
 
@@ -79,6 +82,9 @@ export const BLOCKS: Record<number, BlockDef> = {
   [OBSIDIAN]: { id: OBSIDIAN, name: "Обсидиан", tiles: [T.obsidian, T.obsidian, T.obsidian], solid: true, opaque: true, breakable: true, sound: "hard", hardness: 15, minPick: 3 },
   [CRAFTING_TABLE]: { id: CRAFTING_TABLE, name: "Верстак", tiles: [T.craftTop, T.planks, T.craftSide], solid: true, opaque: true, breakable: true, sound: "wood", hardness: 1.5, minPick: 0 },
   [FURNACE]: { id: FURNACE, name: "Печь", tiles: [T.cobble, T.cobble, T.furnaceFront], solid: true, opaque: true, breakable: true, sound: "hard", hardness: 4.5, minPick: 1 },
+  [BIRCH_LOG]: { id: BIRCH_LOG, name: "Берёза", tiles: [T.birchLogTop, T.birchLogTop, T.birchLogSide], solid: true, opaque: true, breakable: true, sound: "wood", hardness: 1.6, minPick: 0 },
+  [SPRUCE_LEAVES]: { id: SPRUCE_LEAVES, name: "Еловая листва", tiles: [T.spruceLeaves, T.spruceLeaves, T.spruceLeaves], solid: true, opaque: false, cutout: true, breakable: true, sound: "plant", hardness: 0.25, minPick: 0 },
+  [CACTUS]: { id: CACTUS, name: "Кактус", tiles: [T.cactusTop, T.cactusTop, T.cactusSide], solid: true, opaque: true, breakable: true, sound: "soft", hardness: 0.5, minPick: 0 },
 };
 
 export type GameMode = "creative" | "survival";
@@ -92,10 +98,10 @@ export interface WorldConfig {
 }
 
 export const WORLD_TYPES: { id: WorldType; name: string; desc: string }[] = [
-  { id: "classic", name: "Классика", desc: "Холмы, озёра и леса — как в 2009-м" },
-  { id: "islands", name: "Архипелаг", desc: "Острова, разбросанные по океану" },
-  { id: "mountains", name: "Горы", desc: "Высокие пики со снежными шапками" },
-  { id: "plains", name: "Равнины", desc: "Пологие луга, много деревьев" },
+  { id: "classic", name: "Классика", desc: "Все биомы, пещеры и руды — как положено" },
+  { id: "islands", name: "Архипелаг", desc: "Острова в океане: пляжи, пальмы-кактусы, пещеры под водой" },
+  { id: "mountains", name: "Горы", desc: "Хребты со снегом, глубокие пещеры с рудой" },
+  { id: "plains", name: "Равнины", desc: "Пологие луга и рощи, пещеры неглубоко" },
 ];
 
 

@@ -1,8 +1,8 @@
 import {
   BLOCKS,
-  BOOKSHELF, BRICK, CLAY, COAL, COBBLE, CRAFTING_TABLE, DIAMOND_ORE, DIRT, FURNACE,
-  GLASS, GLOWSTONE, GOLD_ORE, GRASS, GRAVEL, IRON_ORE, LEAVES, LOG, MOSSY_COBBLE,
-  OBSIDIAN, PLANKS, SAND, SANDSTONE, SNOW, STONE, STONE_BRICK,
+  BIRCH_LOG, BOOKSHELF, BRICK, CACTUS, CLAY, COAL, COBBLE, CRAFTING_TABLE, DIAMOND_ORE,
+  DIRT, FURNACE, GLASS, GLOWSTONE, GOLD_ORE, GRASS, GRAVEL, IRON_ORE, LEAVES, LOG,
+  MOSSY_COBBLE, OBSIDIAN, PLANKS, SAND, SANDSTONE, SNOW, SPRUCE_LEAVES, STONE, STONE_BRICK,
 } from "./blocks";
 import { getTileDataURL, getToolIconDataURL } from "./textures";
 
@@ -55,6 +55,8 @@ const P = PLANKS, S = STONE, C = COBBLE, SA = SAND;
 
 export const RECIPES: Recipe[] = [
   { name: "Доски", kind: "shapeless", inputs: [{ id: LOG, n: 1 }], out: { id: PLANKS, n: 4 } },
+  { name: "Доски (берёза)", kind: "shapeless", inputs: [{ id: BIRCH_LOG, n: 1 }], out: { id: PLANKS, n: 4 } },
+  { name: "Бревно из еловой листвы", kind: "shaped", pattern: [[SPRUCE_LEAVES, SPRUCE_LEAVES], [SPRUCE_LEAVES, SPRUCE_LEAVES]], out: { id: LOG, n: 1 } },
   { name: "Верстак", kind: "shaped", pattern: [[P, P], [P, P]], out: { id: CRAFTING_TABLE, n: 1 } },
   { name: "Стекло", kind: "shaped", pattern: [[SA, SA], [SA, SA]], out: { id: GLASS, n: 4 } },
   { name: "Песчаник", kind: "shaped", pattern: [[SA], [SA]], out: { id: SANDSTONE, n: 2 } },
@@ -164,6 +166,7 @@ export function dropFor(id: number): number | null {
     case GRASS: return DIRT;
     case STONE: return COBBLE;
     case LEAVES: return null;
+    case SPRUCE_LEAVES: return null;
     case GLASS: return null;
     default: return id;
   }
@@ -171,9 +174,10 @@ export function dropFor(id: number): number | null {
 
 /** Палитра блоков (без бедрока и воды) */
 export const ALL_BLOCKS: number[] = [
-  GRASS, DIRT, STONE, COBBLE, STONE_BRICK, MOSSY_COBBLE, PLANKS, LOG, LEAVES,
-  SAND, SANDSTONE, GRAVEL, CLAY, GLASS, BRICK, BOOKSHELF, GLOWSTONE, OBSIDIAN,
-  SNOW, CRAFTING_TABLE, FURNACE, COAL, IRON_ORE, GOLD_ORE, DIAMOND_ORE,
+  GRASS, DIRT, STONE, COBBLE, STONE_BRICK, MOSSY_COBBLE, PLANKS, LOG, BIRCH_LOG,
+  LEAVES, SPRUCE_LEAVES, SAND, SANDSTONE, GRAVEL, CLAY, GLASS, BRICK, BOOKSHELF,
+  GLOWSTONE, OBSIDIAN, SNOW, CACTUS, CRAFTING_TABLE, FURNACE,
+  COAL, IRON_ORE, GOLD_ORE, DIAMOND_ORE,
 ];
 
 export const CREATIVE_DEFAULT: number[] = [

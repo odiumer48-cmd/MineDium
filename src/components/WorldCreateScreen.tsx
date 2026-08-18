@@ -9,7 +9,7 @@ import { T, getTileDataURL } from "../game/textures";
 
 interface Props {
   onBack: () => void;
-  onStart: (cfg: WorldConfig) => void;
+  onStart: (cfg: WorldConfig, name: string) => void;
 }
 
 function Check() {
@@ -86,6 +86,7 @@ export function WorldCreateScreen({ onBack, onStart }: Props) {
   const [mode, setMode] = useState<GameMode>("creative");
   const [type, setType] = useState<WorldType>("classic");
   const [seedText, setSeedText] = useState("");
+  const [name, setName] = useState("");
 
   const randomize = () => setSeedText(String(Math.floor(Math.random() * 900000) + 100000));
   const typeName = WORLD_TYPES.find((w) => w.id === type)?.name ?? "";
@@ -106,6 +107,18 @@ export function WorldCreateScreen({ onBack, onStart }: Props) {
               {mode === "creative" ? "Креатив" : "Выживание"} · {typeName}
               {seedText.trim() ? ` · сид «${seedText.trim()}»` : " · случайный сид"}
             </span>
+          </div>
+
+          {/* имя мира */}
+          <div className="mt-5">
+            <div className="font-display text-[9px] text-white/70 mc-shadow mb-2">НАЗВАНИЕ МИРА</div>
+            <input
+              className="mc-input"
+              placeholder="Новый мир"
+              value={name}
+              maxLength={24}
+              onChange={(e) => setName(e.target.value)}
+            />
           </div>
 
           {/* режим игры */}
@@ -218,11 +231,14 @@ export function WorldCreateScreen({ onBack, onStart }: Props) {
               className="mc-btn"
               style={{ background: "linear-gradient(180deg,#7ab648 0%,#5d9636 45%,#4c7d2b 100%)", textShadow: "2px 2px 0 #25400f" }}
               onClick={() =>
-                onStart({
-                  mode,
-                  type,
-                  seed: seedText.trim() ? seedText.trim() : Math.floor(Math.random() * 1e9),
-                })
+                onStart(
+                  {
+                    mode,
+                    type,
+                    seed: seedText.trim() ? seedText.trim() : Math.floor(Math.random() * 1e9),
+                  },
+                  name.trim() || "Новый мир",
+                )
               }
             >
               Создать мир
