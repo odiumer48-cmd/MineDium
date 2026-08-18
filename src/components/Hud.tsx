@@ -1,86 +1,74 @@
 import { useEffect, useRef } from "react";
-import type { HudData } from "../game/engine";
-import { PAGES, PAGE_NAMES } from "../game/blocks";
-import { getTileCanvas } from "../game/textures";
+import type { HudData, HotbarCell } from "../game/engine";
+import { BLOCKS } from "../game/blocks";
+import { getTileDataURL } from "../game/textures";
 
 interface Props {
   hud: HudData;
-  slot: number;
+  hotbar: HotbarCell[];
+  selected: number;
   toast: { name: string; key: number } | null;
 }
 
-function Heart({ state }: { state: "full" | "half" | "empty" }) {
-  const shape = ".XX.XX.".split("").map((_, x) => x);
-  const rows = [".XX.XX.", "XXXXXXX", "XXXXXXX", ".XXXXX.", "..XXX..", "...X..."];
+function Heart({ kind }: { kind: "full" | "half" | "empty" }) {
   return (
-    <svg width="18" height="16" viewBox="0 0 7 6" shapeRendering="crispEdges" className="drop-shadow-[1px_1px_0_rgba(0,0,0,0.9)]">
-      {rows.map((row, y) =>
-        row.split("").map((ch, x) => {
-          if (ch !== "X") return null;
-          let fill = "#3a0a0a";
-          if (state === "full") fill = "#e52521";
-          else if (state === "half" && x <= 2) fill = "#e52521";
-          return <rect key={`${x}${y}`} x={shape[x] - x + x} y={y} width={1.06} height={1.06} fill={fill} />;
-        }),
+    <svg width="18" height="18" viewBox="0 0 7 6" shapeRendering="crispEdges">
+      <path d="M1 0h2v1h1v-1h2v1h1v3h-1v1h-1v1h-1v1h-1v1h-1v-1h-1v-1h-1v-1h-1v-1h-1v-3h1z" fill="#1a0505" />
+      {kind !== "empty" && (
+        <path
+          d={kind === "full" ? "M1 1h5v2h-1v1h-1v1h-1v-1h-1v-1h-1z" : "M1 1h2v3h-1v-1h-1z"}
+          fill="#e52521"
+        />
       )}
-      {state !== "empty" && <rect x={1} y={1} width={1} height={1} fill="#ff8b8b" />}
+      {kind === "full" && <rect x="1" y="1" width="1" height="1" fill="#ff8b8b" />}
     </svg>
   );
 }
 
-function Bubble({ dim }: { dim: boolean }) {
+function BubbleIcon({ on }: { on: boolean }) {
   return (
-    <svg width="16" height="16" viewBox="0 0 8 8" shapeRendering="crispEdges" className="drop-shadow-[1px_1px_0_rgba(0,0,0,0.9)]">
-      <rect x={2} y={1} width={4} height={1} fill={dim ? "#27405e" : "#9fd0f0"} />
-      <rect x={1} y={2} width={1} height={4} fill={dim ? "#27405e" : "#9fd0f0"} />
-      <rect x={6} y={2} width={1} height={4} fill={dim ? "#27405e" : "#9fd0f0"} />
-      <rect x={2} y={6} width={4} height={1} fill={dim ? "#27405e" : "#9fd0f0"} />
-      <rect x={3} y={3} width={1} height={1} fill={dim ? "#27405e" : "#e8f7ff"} />
+    <svg width="16" height="16" viewBox="0 0 6 6" shapeRendering="crispEdges">
+      <rect x="1" y="0" width="4" height="1" fill={on ? "#9fd0f2" : "#20344a"} />
+      <rect x="0" y="1" width="1" height="4" fill={on ? "#9fd0f2" : "#20344a"} />
+      <rect x="5" y="1" width="1" height="4" fill={on ? "#9fd0f2" : "#20344a"} />
+      <rect x="1" y="5" width="4" height="1" fill={on ? "#9fd0f2" : "#20344a"} />
+      {on && <rect x="1" y="1" width="1" height="1" fill="#e8f6ff" />}
     </svg>
   );
 }
 
-export function Hud({ hud, slot, toast }: Props) {
-  const canvasRefs = useRef<(HTMLCanvasElement | null)[]>([]);
-  const page = hud.page;
-  const row = PAGES[page];
+export function Hud({ hud, hotbar, selected, toast }: Props) {
+  const iconRefs = useRef<(HTMLImageElement | null)[]>([]);
 
   useEffect(() => {
-    row.forEach((def, i) => {
-      const c = canvasRefs.current[i];
-      if (!c) return;
-      c.width = 40;
-      c.height = 40;
-      const ctx = c.getContext("2d")!;
-      ctx.imageSmoothingEnabled = false;
-      ctx.clearRect(0, 0, 40, 40);
-      ctx.drawImage(getTileCanvas(def.tiles[2]), 0, 0, 16, 16, 2, 2, 36, 36);
+    hotbar.forEach((cell, i) => {
+      const el = iconRefs.current[i];
+      if (!el) return;
+      el.src = cell.id > 0 ? getTileDataURL(BLOCKS[cell.id].tiles[2]) : "";
+      el.style.display = cell.id > 0 ? "block" : "none";
     });
-  }, [page]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [hotbar]);
 
-  const hearts: ("full" | "half" | "empty")[] = [];
-  if (hud.mode === "survival") {
-    for (let i = 0; i < 10; i++) {
-      const v = hud.health - i * 2;
-      hearts.push(v >= 2 ? "full" : v === 1 ? "half" : "empty");
-    }
+  const survival = hud.mode === "survival";
+  const hearts = [];
+  for (let i = 0; i < 10; i++) {
+    const v = hud.health - i * 2;
+    hearts.push(<Heart key={i} kind={v >= 2 ? "full" : v === 1 ? "half" : "empty"} />);
   }
-  const bubbles: boolean[] = [];
-  if (hud.mode === "survival" && (hud.underwater || hud.air < 10)) {
-    for (let i = 0; i < 10; i++) bubbles.push(hud.air > i);
-  }
+  const bubbles = [];
+  for (let i = 0; i < 10; i++) bubbles.push(<BubbleIcon key={i} on={hud.air > i} />);
+
+  const day = hud.daylight > 0.45;
 
   return (
     <div className="fixed inset-0 pointer-events-none select-none z-20">
-      {/* подводная тонировка */}
       {hud.underwater && <div className="absolute inset-0 bg-[#173f8c]/45" />}
-      {/* красная виньетка урона */}
       {hud.hurtT > 0 && (
         <div
           className="absolute inset-0"
           style={{
-            opacity: hud.hurtT * 0.85,
-            background: "radial-gradient(ellipse at center, rgba(255,0,0,0) 42%, rgba(200,0,0,0.55) 100%)",
+            background: "radial-gradient(ellipse at center, rgba(255,0,0,0) 42%, rgba(200,20,20,0.55) 100%)",
+            opacity: hud.hurtT,
           }}
         />
       )}
@@ -101,66 +89,67 @@ export function Hud({ hud, slot, toast }: Props) {
         Minecraft Classic 0.0.14a (web)
         <br />
         FPS: {hud.fps} · XYZ: {hud.x} / {hud.y} / {hud.z}
+        <br />
+        <span className="inline-flex items-center gap-1.5">
+          {day ? (
+            <svg width="14" height="14" viewBox="0 0 8 8" shapeRendering="crispEdges">
+              <rect x="2" y="2" width="4" height="4" fill="#ffd94a" />
+              <rect x="3" y="0" width="2" height="1" fill="#ffd94a" />
+              <rect x="3" y="7" width="2" height="1" fill="#ffd94a" />
+              <rect x="0" y="3" width="1" height="2" fill="#ffd94a" />
+              <rect x="7" y="3" width="1" height="2" fill="#ffd94a" />
+            </svg>
+          ) : (
+            <svg width="14" height="14" viewBox="0 0 8 8" shapeRendering="crispEdges">
+              <rect x="2" y="1" width="4" height="6" fill="#cfd8e6" />
+              <rect x="1" y="2" width="1" height="4" fill="#cfd8e6" />
+              <rect x="3" y="2" width="2" height="2" fill="#9aa8bd" />
+            </svg>
+          )}
+          {day ? "День" : "Ночь"} · {hud.mode === "creative" ? (hud.flying ? "Креатив · полёт" : "Креатив") : "Выживание"}
+        </span>
       </div>
 
-      {/* чипы режима */}
-      <div className="absolute top-2 right-3 flex flex-col items-end gap-1.5">
-        <div className="font-display text-[8px] px-3 py-2 bg-black/55 border-2 border-black text-white/90 mc-shadow">
-          {hud.mode === "creative" ? "КРЕАТИВ" : "ВЫЖИВАНИЕ"}
-        </div>
-        {hud.flying && (
-          <div className="font-display text-[7px] px-3 py-2 bg-sky-900/60 border-2 border-black text-sky-200 mc-shadow">
-            ПОЛЁТ · F — ВЫКЛ
-          </div>
-        )}
-      </div>
-
-      {/* здоровье и воздух */}
-      {hud.mode === "survival" && (
-        <div className="absolute bottom-[108px] inset-x-0 flex justify-center">
-          <div className="relative w-[490px] max-w-[92vw]">
-            <div className="absolute left-0 bottom-0 flex gap-[2px]">
-              {hearts.map((h, i) => (
-                <Heart key={i} state={h} />
-              ))}
-            </div>
-            {bubbles.length > 0 && (
-              <div className="absolute right-0 bottom-0 flex gap-[2px]">
-                {bubbles.map((b, i) => (
-                  <Bubble key={i} dim={!b} />
-                ))}
-              </div>
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* название выбранного блока */}
+      {/* название блока */}
       {toast && (
         <div
           key={toast.key}
-          className="block-toast absolute bottom-[138px] inset-x-0 text-center font-body text-xl md:text-[22px] text-white mc-shadow"
+          className="block-toast absolute bottom-[118px] inset-x-0 text-center font-body text-xl md:text-[22px] text-white mc-shadow"
         >
           {toast.name}
         </div>
       )}
 
-      {/* хотбар + страницы */}
-      <div className="absolute bottom-3 inset-x-0 flex flex-col items-center gap-1.5">
-        <div className="font-body text-[12px] text-white/75 mc-shadow tracking-wide">
-          <span className="text-white/45">[Q]</span> {PAGE_NAMES[page]} · стр. {page + 1}/{PAGES.length}{" "}
-          <span className="text-white/45">[E]</span>
+      {/* здоровье и воздух */}
+      {survival && (
+        <div className="absolute bottom-[74px] inset-x-0 flex justify-center">
+          <div className="w-[486px] max-w-[92vw] flex items-end justify-between px-1">
+            <div className="flex gap-[1px] drop-shadow-[1px_1px_0_rgba(0,0,0,0.9)]">{hearts}</div>
+            <div className="flex gap-[1px] drop-shadow-[1px_1px_0_rgba(0,0,0,0.9)]">
+              {hud.air < 10 ? bubbles : null}
+            </div>
+          </div>
         </div>
+      )}
+
+      {/* хотбар */}
+      <div className="absolute bottom-3 inset-x-0 flex justify-center">
         <div className="flex gap-[3px] p-[3px] bg-black/50 border-2 border-black/80">
-          {row.map((def, i) => (
-            <div key={def.id} className={`hotbar-slot ${i === slot ? "selected" : ""}`}>
-              <canvas
+          {hotbar.map((cell, i) => (
+            <div key={i} className={`hotbar-slot ${i === selected ? "selected" : ""}`}>
+              <img
                 ref={(el) => {
-                  canvasRefs.current[i] = el;
+                  iconRefs.current[i] = el;
                 }}
-                className="absolute inset-0 m-auto w-10 h-10"
+                alt=""
+                className="pixelated absolute inset-0 m-auto w-10 h-10"
               />
-              <span className="absolute top-[1px] left-[3px] font-display text-[7px] text-white/75 mc-shadow">
+              {cell.count != null && (
+                <span className="absolute bottom-[1px] right-[3px] font-display text-[8px] text-white mc-shadow">
+                  {cell.count}
+                </span>
+              )}
+              <span className="absolute top-[1px] left-[3px] font-display text-[7px] text-white/70 mc-shadow">
                 {i + 1}
               </span>
             </div>

@@ -1,31 +1,56 @@
 import * as THREE from "three";
 import { CHUNK, SEA_LEVEL, World } from "./world";
-import { AIR, BLOCKS, PAGES, WATER, type GameMode, type WorldConfig } from "./blocks";
+import { AIR, BLOCKS, CRAFTING_TABLE, FURNACE, WATER, type GameMode, type WorldConfig } from "./blocks";
 import { buildChunkMeshes } from "./mesher";
 import { getAtlasCanvas, getTileCanvas, sampleTileColors } from "./textures";
 import { GameAudio } from "./audio";
+import {
+  Inventory, matchRecipe, dropFor, CREATIVE_DEFAULT,
+  type Slot, type Stack,
+} from "./inventory";
 
 export interface HudData {
   fps: number;
   x: number;
   y: number;
   z: number;
-  page: number;
   underwater: boolean;
   mode: GameMode;
   health: number;
-  air: number; // 0..10
-  hurtT: number; // 0..1 для красной виньетки
+  air: number;
+  hurtT: number;
   dead: boolean;
   flying: boolean;
+  /** 1 — полдень, 0 — полночь */
+  daylight: number;
+}
+
+export interface HotbarCell {
+  id: number;
+  count: number | null;
+}
+
+export interface InvSnapshot {
+  mode: GameMode;
+  hotbar: Slot[];
+  main: Slot[];
+  grid: Slot[];
+  gridSize: 2 | 3;
+  result: Stack | null;
+  cursor: Slot;
+  hotbarIds: number[];
+  selected: number;
 }
 
 export interface EngineCallbacks {
   onHud: (d: HudData) => void;
   onLock: (locked: boolean) => void;
-  onSlot: (page: number, index: number) => void;
+  onSlot: (index: number) => void;
   onDeath: (cause: string) => void;
   onPauseRequest: () => void;
+  onInventory: (s: InvSnapshot) => void;
+  /** игрок ткнул ПКМ по верстаку */
+  onBench: () => void;
 }
 
 interface Particle {
@@ -35,17 +60,29 @@ interface Particle {
   r: number; g: number; b: number;
 }
 
+interface ItemEnt {
+  mesh: THREE.Mesh;
+  id: number;
+  vx: number; vy: number; vz: number;
+  age: number;
+  phase: number;
+}
+
 const MAX_PARTICLES = 420;
+const MAX_ITEMS = 60;
 const SKY = 0x9fc6e8;
 const WATER_FOG = 0x173f8c;
 const MAX_HEALTH = 20;
 const MAX_AIR = 10;
+const DAY_LEN = 240;
 
 const DEATH_CAUSES: Record<string, string> = {
   drown: "Вы утонули",
   fall: "Вы разбились при падении",
   void: "Вы выпали из мира",
 };
+
+const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
 
 export class GameEngine {
   private canvas: HTMLCanvasElement;
@@ -72,8 +109,12 @@ export class GameEngine {
   private locked = false;
   private paused = false;
   private keys = new Set<string>();
-  private page = 0;
   private slot = 0;
+
+  // инвентарь
+  private inv = new Inventory();
+  private hotbarIds: number[] = [...CREATIVE_DEFAULT];
+  private gridSize: 2 | 3 = 2;
 
   // режим выживания
   private health = MAX_HEALTH;
@@ -85,7 +126,6 @@ export class GameEngine {
   private fallFrom: number | null = null;
   private dead = false;
   private flying = false;
-  /** буфер прыжка и «койот-тайм» — прыжок прощает запоздалые нажатия */
   private jumpBufferT = 0;
   private coyoteT = 0;
   private landDip = 0;
@@ -102,6 +142,13 @@ export class GameEngine {
   private pCol: Float32Array;
   private clouds!: THREE.Mesh;
   private cloudTex!: THREE.Texture;
+  private sun!: THREE.Mesh;
+  private moon!: THREE.Mesh;
+  private stars!: THREE.Points;
+  private skyCol = new THREE.Color(SKY);
+  private matTint = new THREE.Color(0xffffff);
+  private duskCol = new THREE.Color(0.9, 0.55, 0.32);
+  private daylight = 1;
   private handGroup = new THREE.Group();
   private handMesh!: THREE.Mesh;
   private handTextures = new Map<number, THREE.Texture>();
@@ -110,6 +157,12 @@ export class GameEngine {
   private drag = { active: false, moved: 0 };
   private bobPhase = 0;
   private lastBobSin = 0;
+
+  // дроп предметов
+  private items: ItemEnt[] = [];
+  private itemGeo = new THREE.BoxGeometry(0.32, 0.32, 0.32);
+  private itemMats = new Map<number, THREE.MeshBasicMaterial>();
+  private itemTexs = new Map<number, THREE.Texture>();
 
   // цикл
   private raf = 0;
@@ -153,7 +206,7 @@ export class GameEngine {
     const ccz = this.world.sz / CHUNK;
     for (let cx = 0; cx < ccx; cx++) for (let cz = 0; cz < ccz; cz++) this.rebuildChunk(cx, cz);
 
-    // спавн — ищем сухое место рядом с центром
+    // спавн — сухое место рядом с центром
     const c0 = Math.floor(this.world.sx / 2);
     let sx = c0, sz = c0;
     outer: for (let r = 0; r < 24; r++) {
@@ -205,33 +258,69 @@ export class GameEngine {
     canvas.addEventListener("click", this.onCanvasClick);
     canvas.addEventListener("contextmenu", this.onCtx);
 
+    this.emitInv();
     this.lastT = performance.now();
     this.raf = requestAnimationFrame(this.loop);
   }
 
-  // ---------- сцена: солнце и облака ----------
+  // ---------- сцена: солнце, луна, звёзды, облака ----------
   private buildSkyDecor() {
-    const sc = document.createElement("canvas");
-    sc.width = sc.height = 32;
-    const sctx = sc.getContext("2d")!;
-    sctx.fillStyle = "#fffbe0";
-    sctx.fillRect(0, 0, 32, 32);
-    sctx.fillStyle = "#fff3a8";
-    sctx.fillRect(4, 4, 24, 24);
-    sctx.fillStyle = "#ffffff";
-    sctx.fillRect(8, 8, 16, 16);
-    const sunTex = new THREE.CanvasTexture(sc);
-    sunTex.magFilter = THREE.NearestFilter;
-    sunTex.minFilter = THREE.NearestFilter;
-    sunTex.colorSpace = THREE.SRGBColorSpace;
-    const sun = new THREE.Mesh(
-      new THREE.PlaneGeometry(18, 18),
-      new THREE.MeshBasicMaterial({ map: sunTex, fog: false }),
-    );
-    sun.position.set(150, 105, 55);
-    sun.lookAt(this.world.sx / 2, 20, this.world.sz / 2);
-    this.scene.add(sun);
+    const mkTex = (paint: (ctx: CanvasRenderingContext2D) => void) => {
+      const c = document.createElement("canvas");
+      c.width = c.height = 32;
+      paint(c.getContext("2d")!);
+      const t = new THREE.CanvasTexture(c);
+      t.magFilter = THREE.NearestFilter;
+      t.minFilter = THREE.NearestFilter;
+      t.colorSpace = THREE.SRGBColorSpace;
+      return t;
+    };
 
+    const sunTex = mkTex((ctx) => {
+      ctx.fillStyle = "#fffbe0"; ctx.fillRect(0, 0, 32, 32);
+      ctx.fillStyle = "#fff3a8"; ctx.fillRect(4, 4, 24, 24);
+      ctx.fillStyle = "#ffffff"; ctx.fillRect(8, 8, 16, 16);
+    });
+    this.sun = new THREE.Mesh(
+      new THREE.PlaneGeometry(18, 18),
+      new THREE.MeshBasicMaterial({ map: sunTex, fog: false, transparent: true }),
+    );
+    this.scene.add(this.sun);
+
+    const moonTex = mkTex((ctx) => {
+      ctx.fillStyle = "#dfe6ee"; ctx.fillRect(4, 4, 24, 24);
+      ctx.fillStyle = "#b9c4d2";
+      ctx.fillRect(8, 10, 5, 5); ctx.fillRect(18, 16, 4, 4); ctx.fillRect(12, 20, 3, 3);
+      ctx.fillStyle = "#f2f6fa"; ctx.fillRect(20, 8, 4, 4);
+    });
+    this.moon = new THREE.Mesh(
+      new THREE.PlaneGeometry(13, 13),
+      new THREE.MeshBasicMaterial({ map: moonTex, fog: false, transparent: true }),
+    );
+    this.scene.add(this.moon);
+
+    // звёзды
+    const starCount = 320;
+    const sp = new Float32Array(starCount * 3);
+    const cx = this.world.sx / 2, cz = this.world.sz / 2;
+    for (let i = 0; i < starCount; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const e = Math.random() * Math.PI * 0.48 + 0.06;
+      const R = 175;
+      sp[i * 3] = cx + Math.cos(a) * Math.cos(e) * R;
+      sp[i * 3 + 1] = 10 + Math.sin(e) * R;
+      sp[i * 3 + 2] = cz + Math.sin(a) * Math.cos(e) * R;
+    }
+    const sg = new THREE.BufferGeometry();
+    sg.setAttribute("position", new THREE.BufferAttribute(sp, 3));
+    this.stars = new THREE.Points(
+      sg,
+      new THREE.PointsMaterial({ color: 0xffffff, size: 1.6, sizeAttenuation: false, transparent: true, opacity: 0, fog: false }),
+    );
+    this.stars.frustumCulled = false;
+    this.scene.add(this.stars);
+
+    // облака
     const cc = document.createElement("canvas");
     cc.width = cc.height = 128;
     const cctx = cc.getContext("2d")!;
@@ -268,16 +357,28 @@ export class GameEngine {
     this.camera.add(this.handGroup);
   }
 
+  private currentBlockId(): number | null {
+    if (this.config.mode === "creative") return this.hotbarIds[this.slot];
+    const s = this.inv.hotbar[this.slot];
+    return s ? s.id : null;
+  }
+
   private setHandBlock() {
-    const def = PAGES[this.page][this.slot];
-    let tex = this.handTextures.get(def.id);
+    const id = this.currentBlockId();
+    if (id == null) {
+      this.handMesh.visible = false;
+      return;
+    }
+    this.handMesh.visible = true;
+    const def = BLOCKS[id];
+    let tex = this.handTextures.get(id);
     if (!tex) {
       tex = new THREE.CanvasTexture(getTileCanvas(def.tiles[2]));
       tex.magFilter = THREE.NearestFilter;
       tex.minFilter = THREE.NearestFilter;
       tex.generateMipmaps = false;
       tex.colorSpace = THREE.SRGBColorSpace;
-      this.handTextures.set(def.id, tex);
+      this.handTextures.set(id, tex);
     }
     const prev = this.handMesh.material;
     if (prev) {
@@ -326,11 +427,60 @@ export class GameEngine {
       }
   }
 
-  /** Изменить блок + пересчитать свет колонки + перестроить меши */
   private setBlock(x: number, y: number, z: number, id: number) {
     this.world.set(x, y, z, id);
     this.world.recomputeColumn(x, z);
     this.rebuildAt(x, z);
+  }
+
+  // ---------- инвентарь (публичное API для UI) ----------
+  private emitInv() {
+    const recipe = this.inv.grid.some((s) => s) ? matchRecipe(this.inv.grid, this.gridSize) : null;
+    this.cb.onInventory({
+      mode: this.config.mode,
+      hotbar: this.inv.hotbar.map((s) => (s ? { ...s } : null)),
+      main: this.inv.main.map((s) => (s ? { ...s } : null)),
+      grid: this.inv.grid.map((s) => (s ? { ...s } : null)),
+      gridSize: this.gridSize,
+      result: recipe ? { ...recipe.out } : null,
+      cursor: this.inv.cursor ? { ...this.inv.cursor } : null,
+      hotbarIds: [...this.hotbarIds],
+      selected: this.slot,
+    });
+  }
+
+  invClick(i: number, right: boolean) {
+    this.inv.click(i, right);
+    this.emitInv();
+    this.setHandBlock();
+  }
+
+  invCraftTake() {
+    const recipe = matchRecipe(this.inv.grid, this.gridSize);
+    if (!recipe) return;
+    if (this.inv.craftTake(recipe.out, this.gridSize, recipe)) {
+      this.audio.craft();
+      this.emitInv();
+    } else {
+      this.audio.deny();
+    }
+  }
+
+  setCraftSize(n: 2 | 3) {
+    this.gridSize = n;
+    this.inv.setGridSize(n);
+    this.emitInv();
+  }
+
+  /** креатив: выбрать блок в текущий слот хотбара */
+  creativePick(id: number) {
+    this.hotbarIds[this.slot] = id;
+    this.setHandBlock();
+    this.emitInv();
+  }
+
+  selectSlot(i: number) {
+    this.setSlot(i);
   }
 
   // ---------- ввод ----------
@@ -422,8 +572,7 @@ export class GameEngine {
   private onWheel = (e: WheelEvent) => {
     if (this.paused) return;
     const d = e.deltaY > 0 ? 1 : -1;
-    const row = PAGES[this.page];
-    this.setSlot(this.page, (this.slot + d + row.length) % row.length);
+    this.setSlot((this.slot + d + 9) % 9);
   };
 
   private onKeyDown = (e: KeyboardEvent) => {
@@ -431,11 +580,9 @@ export class GameEngine {
     if (this.paused) return;
     this.keys.add(e.code);
     if (e.code === "Space" && !e.repeat) this.jumpBufferT = 0.14;
-    if (e.code === "KeyQ") this.setPage((this.page + PAGES.length - 1) % PAGES.length);
-    if (e.code === "KeyE") this.setPage((this.page + 1) % PAGES.length);
     if (e.code.startsWith("Digit")) {
       const n = parseInt(e.code.slice(5), 10);
-      if (n >= 1 && n <= PAGES[this.page].length) this.setSlot(this.page, n - 1);
+      if (n >= 1 && n <= 9) this.setSlot(n - 1);
     }
     if (e.code === "KeyF" && this.config.mode === "creative") {
       this.flying = !this.flying;
@@ -452,17 +599,12 @@ export class GameEngine {
     this.renderer.setSize(window.innerWidth, window.innerHeight);
   };
 
-  private setSlot(page: number, i: number) {
-    if (page === this.page && i === this.slot) return;
-    this.page = page;
+  private setSlot(i: number) {
+    if (i === this.slot) return;
     this.slot = i;
     this.setHandBlock();
-    this.cb.onSlot(page, i);
-  }
-
-  private setPage(p: number) {
-    if (p === this.page) return;
-    this.setSlot(p, Math.min(this.slot, PAGES[p].length - 1));
+    this.cb.onSlot(i);
+    this.emitInv();
   }
 
   // ---------- действия ----------
@@ -506,13 +648,28 @@ export class GameEngine {
     this.setBlock(hit.x, hit.y, hit.z, AIR);
     this.spawnBurst(hit.x + 0.5, hit.y + 0.5, hit.z + 0.5, def.tiles[2]);
     this.audio.breakSound(def.sound);
+    if (this.config.mode === "survival") {
+      const drop = dropFor(hit.id);
+      if (drop != null) this.spawnItem(hit.x + 0.5, hit.y + 0.4, hit.z + 0.5, drop);
+    }
   }
 
   private placeBlock() {
     if (this.dead) return;
-    this.swingT = 1;
     const hit = this.raycast(6);
     if (!hit) return;
+    // взаимодействие с верстаком
+    if (hit.id === CRAFTING_TABLE) {
+      this.swingT = 1;
+      this.cb.onBench();
+      return;
+    }
+    const id = this.currentBlockId();
+    if (id == null) {
+      this.audio.deny();
+      return;
+    }
+    this.swingT = 1;
     const { px, py, pz } = hit;
     if (!this.world.inBounds(px, py, pz)) return;
     const cur = this.world.get(px, py, pz);
@@ -522,12 +679,112 @@ export class GameEngine {
     const minY = this.pos.y, maxY = this.pos.y + 1.8;
     const minZ = this.pos.z - 0.3, maxZ = this.pos.z + 0.3;
     if (px + 1 > minX && px < maxX && py + 1 > minY && py < maxY && pz + 1 > minZ && pz < maxZ) {
-      if (BLOCKS[PAGES[this.page][this.slot].id].solid) return;
+      if (BLOCKS[id].solid) return;
     }
-    this.setBlock(px, py, pz, PAGES[this.page][this.slot].id);
+    this.setBlock(px, py, pz, id);
     this.audio.place();
+    if (this.config.mode === "survival") {
+      this.inv.consumeHotbar(this.slot);
+      this.emitInv();
+      this.setHandBlock();
+    }
   }
 
+  // ---------- дроп предметов ----------
+  private itemMat(id: number): THREE.MeshBasicMaterial {
+    let m = this.itemMats.get(id);
+    if (!m) {
+      let tex = this.itemTexs.get(id);
+      if (!tex) {
+        tex = new THREE.CanvasTexture(getTileCanvas(BLOCKS[id].tiles[2]));
+        tex.magFilter = THREE.NearestFilter;
+        tex.minFilter = THREE.NearestFilter;
+        tex.generateMipmaps = false;
+        tex.colorSpace = THREE.SRGBColorSpace;
+        this.itemTexs.set(id, tex);
+      }
+      m = new THREE.MeshBasicMaterial({ map: tex, alphaTest: 0.4 });
+      this.itemMats.set(id, m);
+    }
+    return m;
+  }
+
+  private spawnItem(x: number, y: number, z: number, id: number) {
+    if (this.items.length >= MAX_ITEMS) {
+      const old = this.items.shift()!;
+      this.scene.remove(old.mesh);
+    }
+    const mesh = new THREE.Mesh(this.itemGeo, this.itemMat(id));
+    mesh.position.set(x, y, z);
+    this.scene.add(mesh);
+    this.items.push({
+      mesh, id,
+      vx: (Math.random() - 0.5) * 2.6,
+      vy: 2.6 + Math.random() * 1.6,
+      vz: (Math.random() - 0.5) * 2.6,
+      age: 0,
+      phase: Math.random() * Math.PI * 2,
+    });
+  }
+
+  private solidAtPoint(x: number, y: number, z: number) {
+    return !!BLOCKS[this.world.get(Math.floor(x), Math.floor(y), Math.floor(z))]?.solid;
+  }
+
+  private updateItems(dt: number) {
+    const pcx = this.pos.x, pcy = this.pos.y + 0.9, pcz = this.pos.z;
+    for (let i = this.items.length - 1; i >= 0; i--) {
+      const it = this.items[i];
+      it.age += dt;
+      const m = it.mesh.position;
+      const dx = pcx - m.x, dy = pcy - m.y, dz = pcz - m.z;
+      const dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
+
+      if (it.age > 0.35 && dist < 1.15 && !this.dead) {
+        const left = this.inv.give(it.id, 1);
+        if (left === 0) {
+          this.scene.remove(it.mesh);
+          this.items.splice(i, 1);
+          this.audio.pickup();
+          this.emitInv();
+          this.setHandBlock();
+          continue;
+        }
+      } else if (it.age > 0.35 && dist < 3.2 && !this.dead) {
+        const pull = 34 * dt * (1 - dist / 3.2);
+        it.vx += (dx / dist) * pull;
+        it.vy += (dy / dist) * pull * 0.7;
+        it.vz += (dz / dist) * pull;
+      }
+
+      it.vy -= 20 * dt;
+      it.vy = Math.max(it.vy, -24);
+      it.vx *= 1 - Math.min(1, 2.4 * dt);
+      it.vz *= 1 - Math.min(1, 2.4 * dt);
+
+      // простая коллизия
+      let nx = m.x + it.vx * dt;
+      if (!this.solidAtPoint(nx + Math.sign(it.vx) * 0.16, m.y, m.z)) m.x = nx;
+      else it.vx = 0;
+      let nz = m.z + it.vz * dt;
+      if (!this.solidAtPoint(m.x, m.y, nz + Math.sign(it.vz) * 0.16)) m.z = nz;
+      else it.vz = 0;
+      const ny = m.y + it.vy * dt;
+      if (it.vy < 0 && this.solidAtPoint(m.x, ny - 0.16, m.z)) {
+        m.y = Math.floor(ny - 0.16) + 1 + 0.16;
+        it.vy = 0;
+      } else {
+        m.y = ny;
+      }
+      if (m.y < -24) { this.scene.remove(it.mesh); this.items.splice(i, 1); continue; }
+
+      m.y += Math.sin(it.age * 2.6 + it.phase) * 0.0012;
+      it.mesh.rotation.y += dt * 2.4;
+      if (it.age > 120) { this.scene.remove(it.mesh); this.items.splice(i, 1); }
+    }
+  }
+
+  // ---------- частицы ----------
   private spawnBurst(cx: number, cy: number, cz: number, tile: number) {
     const colors = sampleTileColors(tile, 8);
     for (let i = 0; i < 16; i++) {
@@ -553,17 +810,26 @@ export class GameEngine {
       const a = Math.random() * Math.PI * 2;
       const sp = 1 + Math.random() * 2.2;
       this.particles.push({
-        x: x + Math.cos(a) * 0.3,
-        y,
-        z: z + Math.sin(a) * 0.3,
-        vx: Math.cos(a) * sp,
-        vy: 2.4 + Math.random() * 3.2,
-        vz: Math.sin(a) * sp,
-        life: 0,
-        max: 0.5 + Math.random() * 0.3,
+        x: x + Math.cos(a) * 0.3, y, z: z + Math.sin(a) * 0.3,
+        vx: Math.cos(a) * sp, vy: 2.4 + Math.random() * 3.2, vz: Math.sin(a) * sp,
+        life: 0, max: 0.5 + Math.random() * 0.3,
         r: 0.45, g: 0.62, b: 0.95,
       });
     }
+  }
+
+  private spawnBubble(x: number, y: number, z: number) {
+    if (this.particles.length >= MAX_PARTICLES) this.particles.shift();
+    this.particles.push({
+      x: x + (Math.random() - 0.5) * 0.4,
+      y: y + (Math.random() - 0.5) * 0.3,
+      z: z + (Math.random() - 0.5) * 0.4,
+      vx: (Math.random() - 0.5) * 0.5,
+      vy: 1.6 + Math.random() * 1.2,
+      vz: (Math.random() - 0.5) * 0.5,
+      life: 0, max: 0.7 + Math.random() * 0.5,
+      r: 0.55, g: 0.72, b: 1.0,
+    });
   }
 
   private updateParticles(dt: number) {
@@ -660,7 +926,6 @@ export class GameEngine {
     if (wlen > 1) { wx /= wlen; wz /= wlen; }
 
     if (creativeFly) {
-      // полёт в направлении взгляда; Space/Shift — вверх/вниз; Ctrl — ускорение
       const speed = sprint ? 17 : 10;
       const cp = Math.cos(this.pitch);
       const spn = Math.sin(this.pitch);
@@ -675,7 +940,6 @@ export class GameEngine {
       this.vel.z += ((tz / tl) * s2 - this.vel.z) * ap;
       this.vel.y += ((vy / tl) * s2 - this.vel.y) * ap;
     } else if (inWater) {
-      // вода: инерция, плавучесть у поверхности, всплытие и выпрыгивание на берег
       const speed = sprint ? 4.8 : 3.4;
       const ap = Math.min(1, 6.5 * dt);
       this.vel.x += (wx * speed - this.vel.x) * ap;
@@ -687,11 +951,10 @@ export class GameEngine {
       let targetY: number;
       if (space) targetY = headId2 === WATER ? 3.6 : 6.4;
       else if (depth > 1.15) targetY = -1.7;
-      else targetY = 2.3; // держаться у поверхности
+      else targetY = 2.3;
       this.vel.y += (targetY - this.vel.y) * Math.min(1, (space && headId2 !== WATER ? 14 : 5.5) * dt);
       this.vel.y = Math.max(-3.4, Math.min(this.vel.y, 6.6));
     } else {
-      // бег с инерцией: плавный разгон, трение, спринт на Ctrl
       const speed = sprint ? 6.3 : 4.35;
       if (wlen > 0.01) {
         const ap = Math.min(1, (this.onGround ? 16 : 4.2) * dt);
@@ -702,7 +965,6 @@ export class GameEngine {
         this.vel.x -= this.vel.x * fr;
         this.vel.z -= this.vel.z * fr;
       }
-      // гравитация + прыжок с буфером нажатия и «койот-таймом»
       this.vel.y -= 27 * dt;
       this.vel.y = Math.max(this.vel.y, -46);
       this.coyoteT = this.onGround ? 0.1 : Math.max(0, this.coyoteT - dt);
@@ -724,12 +986,11 @@ export class GameEngine {
     this.pos.x = Math.max(0.31, Math.min(this.world.sx - 0.31, this.pos.x));
     this.pos.z = Math.max(0.31, Math.min(this.world.sz - 0.31, this.pos.z));
 
-    // жёсткое приземление — камера чуть «проседает»
     if (this.onGround && !wasGround && impactV < -8) {
       this.landDip = Math.min(1, -impactV / 26);
     }
 
-    // урон от падения (только выживание, не в воде)
+    // урон от падения
     if (this.config.mode === "survival") {
       if (this.onGround && !wasGround && this.fallFrom !== null) {
         const d = this.fallFrom - this.pos.y;
@@ -755,15 +1016,15 @@ export class GameEngine {
       }
     }
 
-    // вода: всплеск при входе и при выныривании
+    // всплески
     const feetInWaterNow = feetId === WATER;
+    if (!this.wasFeetInWater && feetInWaterNow && this.vel.y < -5) {
+      this.spawnSplash(this.pos.x, this.pos.y + 0.4, this.pos.z);
+      this.audio.splash();
+    }
     if (this.wasFeetInWater && !feetInWaterNow && this.vel.y > 2.5) {
       this.spawnSplash(this.pos.x, this.pos.y + 0.3, this.pos.z);
       this.audio.splash();
-    } else if (!this.wasFeetInWater && feetInWaterNow && impactV < -7) {
-      this.spawnSplash(this.pos.x, this.pos.y + 0.4, this.pos.z);
-      this.audio.splash();
-      this.vel.y *= 0.6;
     }
     this.wasFeetInWater = feetInWaterNow;
 
@@ -791,7 +1052,7 @@ export class GameEngine {
       this.drownTimer = 0;
     }
 
-    // регенерация при полном здоровье
+    // регенерация
     if (this.config.mode === "survival" && this.health > 0 && this.health < MAX_HEALTH) {
       this.regenT += dt;
       if (this.regenT > 5) {
@@ -814,19 +1075,40 @@ export class GameEngine {
     }
   }
 
-  private spawnBubble(x: number, y: number, z: number) {
-    if (this.particles.length >= MAX_PARTICLES) this.particles.shift();
-    this.particles.push({
-      x: x + (Math.random() - 0.5) * 0.4,
-      y: y + (Math.random() - 0.5) * 0.3,
-      z: z + (Math.random() - 0.5) * 0.4,
-      vx: (Math.random() - 0.5) * 0.5,
-      vy: 1.6 + Math.random() * 1.2,
-      vz: (Math.random() - 0.5) * 0.5,
-      life: 0,
-      max: 0.7 + Math.random() * 0.5,
-      r: 0.55, g: 0.72, b: 1.0,
-    });
+  // ---------- день и ночь ----------
+  private updateSky(dt: number) {
+    const t = (this.elapsed / DAY_LEN) % 1;
+    const ang = (t - 0.25) * Math.PI * 2;
+    const elev = Math.cos(ang);
+    let dl = clamp01((elev + 0.06) / 0.42);
+    dl = dl * dl * (3 - 2 * dl);
+    this.daylight = dl;
+
+    const cx = this.world.sx / 2, cz = this.world.sz / 2;
+    this.sun.position.set(cx + Math.sin(ang) * 130, 24 + elev * 105, cz + 45);
+    this.sun.quaternion.copy(this.camera.quaternion);
+    (this.sun.material as THREE.MeshBasicMaterial).opacity = clamp01((elev + 0.12) * 2.2);
+    this.moon.position.set(cx - Math.sin(ang) * 130, 24 - elev * 105, cz + 45);
+    this.moon.quaternion.copy(this.camera.quaternion);
+    (this.moon.material as THREE.MeshBasicMaterial).opacity = clamp01((-elev + 0.12) * 2.2);
+    (this.stars.material as THREE.PointsMaterial).opacity = (1 - dl) * 0.9;
+
+    // небо: ночь → закат → день
+    this.skyCol.setRGB(0.047 + 0.577 * dl, 0.071 + 0.705 * dl, 0.188 + 0.722 * dl);
+    const dusk = Math.sin(clamp01(dl) * Math.PI);
+    if (dusk > 0.02) this.skyCol.lerp(this.duskCol, dusk * 0.22);
+
+    // общий тон материалов (ночью мир темнее и синее)
+    this.matTint.setRGB(0.45 + 0.55 * dl, 0.48 + 0.52 * dl, 0.62 + 0.38 * dl);
+    this.matSolid.color.copy(this.matTint);
+    this.matCutout.color.copy(this.matTint);
+    this.matTrans.color.copy(this.matTint);
+
+    // облака ночью темнее
+    (this.clouds.material as THREE.MeshBasicMaterial).opacity = 0.35 + 0.43 * dl;
+
+    this.cloudTex.offset.x += dt * 0.0035;
+    this.cloudTex.offset.y += dt * 0.0012;
   }
 
   // ---------- главный цикл ----------
@@ -838,7 +1120,6 @@ export class GameEngine {
     this.lastT = now;
 
     if (this.paused) {
-      this.emitHud(false);
       return;
     }
 
@@ -846,7 +1127,9 @@ export class GameEngine {
     this.hurtT = Math.max(0, this.hurtT - dt * 2.2);
 
     this.updatePlayer(dt);
+    this.updateItems(dt);
     this.updateParticles(dt);
+    this.updateSky(dt);
     this.audio.update(this.elapsed);
 
     // камера
@@ -866,10 +1149,6 @@ export class GameEngine {
     this.handMesh.position.y = -0.52 + Math.sin(this.bobPhase * 2) * 0.014;
     this.handMesh.position.x = 0.55 + Math.cos(this.bobPhase) * 0.01;
 
-    // облака дрейфуют
-    this.cloudTex.offset.x += dt * 0.0035;
-    this.cloudTex.offset.y += dt * 0.0012;
-
     // подсветка цели
     const hit = this.raycast(6);
     if (hit && !this.dead) {
@@ -879,7 +1158,7 @@ export class GameEngine {
       this.highlight.visible = false;
     }
 
-    // подводный туман
+    // туман и фон
     const eyeId = this.world.get(
       Math.floor(this.camera.position.x),
       Math.floor(this.camera.position.y),
@@ -891,13 +1170,13 @@ export class GameEngine {
       fog.color.setHex(WATER_FOG); fog.near = 2; fog.far = 26;
       (this.scene.background as THREE.Color).setHex(WATER_FOG);
     } else {
-      fog.color.setHex(SKY); fog.near = 40; fog.far = 128;
-      (this.scene.background as THREE.Color).setHex(SKY);
+      fog.color.copy(this.skyCol); fog.near = 40; fog.far = 128;
+      (this.scene.background as THREE.Color).copy(this.skyCol);
     }
 
     this.renderer.render(this.scene, this.camera);
 
-    // fps
+    // fps + hud
     this.fpsFrames++;
     this.fpsTime += dt;
     if (this.fpsTime >= 0.5) {
@@ -915,7 +1194,6 @@ export class GameEngine {
   private emitHud(underwater: boolean) {
     this.cb.onHud({
       fps: this.fps,
-      page: this.page,
       x: Math.floor(this.pos.x),
       y: Math.floor(this.pos.y),
       z: Math.floor(this.pos.z),
@@ -926,6 +1204,7 @@ export class GameEngine {
       hurtT: this.hurtT,
       dead: this.dead,
       flying: this.flying && this.config.mode === "creative",
+      daylight: this.daylight,
     });
   }
 
@@ -946,6 +1225,10 @@ export class GameEngine {
     if (document.pointerLockElement === this.canvas) document.exitPointerLock();
     for (const meshes of this.chunkMeshes.values()) for (const m of meshes) m.geometry.dispose();
     this.chunkMeshes.clear();
+    this.items.length = 0;
+    this.itemGeo.dispose();
+    for (const m of this.itemMats.values()) m.dispose();
+    for (const t of this.itemTexs.values()) t.dispose();
     this.pGeo.dispose();
     this.atlasTex.dispose();
     for (const t of this.handTextures.values()) t.dispose();

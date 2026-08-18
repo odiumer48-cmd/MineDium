@@ -27,6 +27,7 @@ export const DIAMOND_ORE = 23;
 export const BOOKSHELF = 24;
 export const OBSIDIAN = 25;
 export const CRAFTING_TABLE = 26;
+export const FURNACE = 27;
 
 export type SoundKind = "soft" | "hard" | "wood" | "plant" | "glass" | "sand";
 
@@ -73,6 +74,7 @@ export const BLOCKS: Record<number, BlockDef> = {
   [BOOKSHELF]: { id: BOOKSHELF, name: "Книжная полка", tiles: [T.planks, T.planks, T.bookshelfSide], solid: true, opaque: true, breakable: true, sound: "wood" },
   [OBSIDIAN]: { id: OBSIDIAN, name: "Обсидиан", tiles: [T.obsidian, T.obsidian, T.obsidian], solid: true, opaque: true, breakable: true, sound: "hard" },
   [CRAFTING_TABLE]: { id: CRAFTING_TABLE, name: "Верстак", tiles: [T.craftTop, T.planks, T.craftSide], solid: true, opaque: true, breakable: true, sound: "wood" },
+  [FURNACE]: { id: FURNACE, name: "Печь", tiles: [T.cobble, T.cobble, T.furnaceFront], solid: true, opaque: true, breakable: true, sound: "hard" },
 };
 
 export type GameMode = "creative" | "survival";
@@ -92,20 +94,4 @@ export const WORLD_TYPES: { id: WorldType; name: string; desc: string }[] = [
   { id: "plains", name: "Равнины", desc: "Пологие луга, много деревьев" },
 ];
 
-/** Хотбар: 3 страницы по 9 слотов, листаются клавишами Q / E */
-export const PAGES: BlockDef[][] = [
-  [
-    BLOCKS[GRASS], BLOCKS[DIRT], BLOCKS[STONE], BLOCKS[COBBLE], BLOCKS[PLANKS],
-    BLOCKS[LOG], BLOCKS[LEAVES], BLOCKS[GLASS], BLOCKS[BRICK],
-  ],
-  [
-    BLOCKS[SAND], BLOCKS[SANDSTONE], BLOCKS[GRAVEL], BLOCKS[CLAY], BLOCKS[SNOW],
-    BLOCKS[COAL], BLOCKS[IRON_ORE], BLOCKS[GOLD_ORE], BLOCKS[DIAMOND_ORE],
-  ],
-  [
-    BLOCKS[STONE_BRICK], BLOCKS[MOSSY_COBBLE], BLOCKS[BOOKSHELF], BLOCKS[CRAFTING_TABLE],
-    BLOCKS[GLOWSTONE], BLOCKS[OBSIDIAN], BLOCKS[WATER],
-  ],
-];
 
-export const PAGE_NAMES = ["Строительство", "Природа и руды", "Декор и свет"];

@@ -1,9 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { GameEngine, type HudData } from "../game/engine";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { GameEngine, type HudData, type HotbarCell, type InvSnapshot } from "../game/engine";
 import { Hud } from "./Hud";
 import { PauseMenu } from "./PauseMenu";
 import { HelpOverlay } from "./HelpOverlay";
-import { PAGES, WORLD_TYPES, type WorldConfig } from "../game/blocks";
+import { InventoryScreen } from "./InventoryScreen";
+import { BLOCKS, WORLD_TYPES, type WorldConfig } from "../game/blocks";
+import { CREATIVE_DEFAULT } from "../game/inventory";
 
 interface Props {
   config: WorldConfig;
@@ -11,22 +13,29 @@ interface Props {
   onExit: () => void;
 }
 
+type InvKind = null | "inv" | "bench" | "palette";
+
 const EMPTY_HUD: HudData = {
-  fps: 0, x: 0, y: 0, z: 0, page: 0, underwater: false,
-  mode: "creative", health: 20, air: 10, hurtT: 0, dead: false, flying: false,
+  fps: 0, x: 0, y: 0, z: 0, underwater: false,
+  mode: "creative", health: 20, air: 10, hurtT: 0, dead: false, flying: false, daylight: 1,
 };
 
 export function GameScreen({ config, onError, onExit }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const engineRef = useRef<GameEngine | null>(null);
   const [hud, setHud] = useState<HudData>(EMPTY_HUD);
-  const [slot, setSlot] = useState(0);
+  const [snap, setSnap] = useState<InvSnapshot | null>(null);
+  const [selected, setSelected] = useState(0);
   const [locked, setLocked] = useState(false);
   const [lockError, setLockError] = useState(false);
   const [toast, setToast] = useState<{ name: string; key: number } | null>(null);
   const [paused, setPaused] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
   const [deathCause, setDeathCause] = useState<string | null>(null);
+  const [inv, setInv] = useState<InvKind>(null);
+  const invRef = useRef<InvKind>(null);
+  invRef.current = inv;
+  const deadRef = useRef(false);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -38,12 +47,19 @@ export function GameScreen({ config, onError, onExit }: Props) {
         {
           onHud: setHud,
           onLock: setLocked,
-          onSlot: (p, i) => {
-            setSlot(i);
-            setToast({ name: PAGES[p][i].name, key: Date.now() });
+          onSlot: (i) => {
+            setSelected(i);
+            setToast({ name: "Слот " + (i + 1), key: Date.now() });
           },
           onDeath: (cause) => setDeathCause(cause),
-          onPauseRequest: () => setPaused((p) => !p),
+          onPauseRequest: () => {
+            if (!invRef.current) setPaused((p) => !p);
+          },
+          onInventory: setSnap,
+          onBench: () => {
+            engineRef.current?.setCraftSize(3);
+            setInv("bench");
+          },
         },
         config,
       );
@@ -57,7 +73,20 @@ export function GameScreen({ config, onError, onExit }: Props) {
 
     const onLockErr = () => setLockError(true);
     const onKey = (e: KeyboardEvent) => {
-      if (e.code === "Escape") setPaused(true);
+      if (e.code === "Escape") {
+        if (invRef.current) setInv(null);
+        else setPaused(true);
+      }
+      if (e.code === "KeyE" && !e.repeat && !deadRef.current) {
+        const eng = engineRef.current;
+        if (!eng) return;
+        if (invRef.current) {
+          setInv(null);
+        } else {
+          eng.setCraftSize(2);
+          setInv(config.mode === "creative" ? "palette" : "inv");
+        }
+      }
     };
     document.addEventListener("pointerlockerror", onLockErr);
     document.addEventListener("keydown", onKey);
@@ -69,26 +98,42 @@ export function GameScreen({ config, onError, onExit }: Props) {
     };
   }, [config, onError]);
 
-  // синхронизация паузы с движком
+  // пауза движка: меню или открытый инвентарь
   useEffect(() => {
-    engineRef.current?.setPaused(paused);
-  }, [paused]);
+    engineRef.current?.setPaused(paused || inv !== null);
+  }, [paused, inv]);
 
   const resume = useCallback(() => {
     setDeathCause(null);
     setPaused(false);
   }, []);
 
+  const hotbar: HotbarCell[] = useMemo(() => {
+    if (snap) {
+      return snap.mode === "creative"
+        ? snap.hotbarIds.map((id) => ({ id, count: null }))
+        : snap.hotbar.map((s) => ({ id: s?.id ?? 0, count: s?.n ?? null }));
+    }
+    return config.mode === "creative"
+      ? CREATIVE_DEFAULT.map((id) => ({ id, count: null }))
+      : Array.from({ length: 9 }, () => ({ id: 0, count: null }));
+  }, [snap, config.mode]);
+
+  deadRef.current = !!deathCause;
+
+  const selIdx = snap?.selected ?? selected;
   const typeName = WORLD_TYPES.find((w) => w.id === config.type)?.name ?? config.type;
   const worldLabel = `${typeName} · ${config.mode === "creative" ? "Креатив" : "Выживание"} · сид ${String(config.seed)}`;
 
   return (
     <div className="fixed inset-0 bg-black">
       <canvas ref={canvasRef} className="fixed inset-0 w-full h-full block cursor-crosshair" />
-      {!paused && !deathCause && <Hud hud={hud} slot={slot} toast={toast} />}
+      {!paused && !deathCause && !inv && (
+        <Hud hud={hud} hotbar={hotbar} selected={selIdx} toast={toast} />
+      )}
 
       {/* подсказка, пока мышь не захвачена */}
-      {!locked && !paused && !deathCause && (
+      {!locked && !paused && !deathCause && !inv && (
         <div className="fixed top-16 inset-x-0 z-30 flex justify-center pointer-events-none px-4">
           <div className="mc-panel px-5 py-3 text-center max-w-[560px] fade-up">
             <div className="font-display text-[9px] md:text-[10px] text-amber-300 mc-shadow mb-2 tracking-wide">
@@ -98,16 +143,32 @@ export function GameScreen({ config, onError, onExit }: Props) {
               <p className="font-body text-[14px] text-white/90 leading-relaxed">
                 Зажмите <span className="text-amber-300 font-bold">ЛКМ</span> и ведите — обзор.
                 Короткий клик — сломать блок, <span className="text-amber-300 font-bold">ПКМ</span> — поставить.
-                Движение — <span className="text-amber-300 font-bold">WASD</span>.
+                Движение — <span className="text-amber-300 font-bold">WASD</span>, инвентарь — <span className="text-amber-300 font-bold">E</span>.
               </p>
             ) : (
               <p className="font-body text-[14px] text-white/90 leading-relaxed">
-                Кликните по миру, чтобы захватить курсор — и стройте.{" "}
-                <span className="text-white/55 text-[12px]">Esc — меню паузы.</span>
+                Кликните по миру, чтобы захватить курсор.{" "}
+                <span className="text-white/55 text-[12px]">E — инвентарь · Esc — пауза · ПКМ по верстаку — крафт 3×3.</span>
               </p>
             )}
           </div>
         </div>
+      )}
+
+      {/* инвентарь / крафт / палитра */}
+      {inv && snap && !deathCause && (
+        <InventoryScreen
+          snap={snap}
+          kind={inv}
+          onClickSlot={(i, right) => engineRef.current?.invClick(i, right)}
+          onCraftTake={() => engineRef.current?.invCraftTake()}
+          onPickCreative={(id) => {
+            engineRef.current?.creativePick(id);
+            setToast({ name: BLOCKS[id].name, key: Date.now() });
+          }}
+          onSelectSlot={(i) => engineRef.current?.selectSlot(i)}
+          onClose={() => setInv(null)}
+        />
       )}
 
       {/* экран смерти */}

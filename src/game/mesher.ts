@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { CHUNK, World } from "./world";
-import { AIR, BLOCKS, GLOWSTONE } from "./blocks";
+import { AIR, BLOCKS, FURNACE, GLOWSTONE } from "./blocks";
 import { ATLAS_COLS, ATLAS_ROWS } from "./textures";
 
 interface Corner {
@@ -148,10 +148,12 @@ export function buildChunkMeshes(world: World, cx: number, cz: number): ChunkMes
   for (let x = rx0; x < x0 + CHUNK + B; x++) {
     for (let z = rz0; z < z0 + CHUNK + B; z++) {
       for (let y = 0; y < rh; y++) {
-        if (world.get(x, y, z) === GLOWSTONE) {
+        const lid = world.get(x, y, z);
+        if (lid === GLOWSTONE || lid === FURNACE) {
           const i = li(x, y, z);
-          if (light[i] < 15) {
-            light[i] = 15;
+          const lv = lid === GLOWSTONE ? 15 : 12;
+          if (light[i] < lv) {
+            light[i] = lv;
             queue.push(x, y, z);
           }
         }
@@ -260,7 +262,7 @@ export function buildChunkMeshes(world: World, cx: number, cz: number): ChunkMes
           if (!visible) continue;
 
           const tile = face.dir[1] === 1 ? def.tiles[0] : face.dir[1] === -1 ? def.tiles[1] : def.tiles[2];
-          const L = def.id === GLOWSTONE ? 15 : lightAt(nx, ny, nz);
+          const L = def.id === GLOWSTONE ? 15 : def.id === FURNACE ? 12 : lightAt(nx, ny, nz);
           const lightMul = 0.07 + 0.93 * (L / 15);
           const base = SHADE[f] * lightMul * (def.transparent ? 0.94 : 1);
           const cornerShade = [0, 0, 0, 0];

@@ -94,6 +94,22 @@ export class GameAudio {
     this.noiseBurst(900, 1.5, 0.05, 0.1);
   }
 
+  /** Подбор предмета — короткий звонкий «поп» */
+  pickup() {
+    this.blip(660 + Math.random() * 120, 1180, 0.07, 0.11, "square");
+  }
+
+  /** Крафт — щелчок + мягкий звон */
+  craft() {
+    this.noiseBurst(1500, 2.5, 0.04, 0.12);
+    this.blip(520, 780, 0.12, 0.09, "triangle");
+  }
+
+  /** Отказ (пустой слот / занято) */
+  deny() {
+    this.blip(180, 120, 0.06, 0.08, "square");
+  }
+
   splash() {
     this.noiseBurst(820 + Math.random() * 200, 0.7, 0.28, 0.34);
     this.blip(340, 130, 0.22, 0.1, "sine");

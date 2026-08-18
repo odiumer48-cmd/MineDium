@@ -34,6 +34,7 @@ export const T = {
   obsidian: 27,
   craftTop: 28,
   craftSide: 29,
+  furnaceFront: 30,
 } as const;
 
 function mulberry32(seed: number) {
@@ -390,6 +391,29 @@ function paintAtlas(): HTMLCanvasElement {
         if (border) px(T.craftSide, x, y, 96 + v * 0.5, 72 + v * 0.5, 42 + v * 0.5);
         else if (panel) px(T.craftSide, x, y, 148 + v, 116 + v, 68 + v);
         else px(T.craftSide, x, y, 164 + v, 132 + v, 80 + v);
+      }
+  }
+  // 30 — печь (передняя панель с горящим зевом)
+  {
+    const rnd = mulberry32(331);
+    for (let y = 0; y < TILE; y++)
+      for (let x = 0; x < TILE; x++) {
+        const v = (rnd() - 0.5) * 14;
+        const inMouth = x >= 4 && x <= 11 && y >= 5 && y <= 13;
+        const frame = x >= 3 && x <= 12 && y >= 4 && y <= 14 && !inMouth;
+        if (inMouth) {
+          const flame = y >= 10 && rnd() < 0.75;
+          if (flame) {
+            const hot = y >= 12 || rnd() < 0.35;
+            px(T.furnaceFront, x, y, hot ? 250 : 210, hot ? 190 : 110, hot ? 60 : 26);
+          } else {
+            px(T.furnaceFront, x, y, 26 + v * 0.4, 22 + v * 0.4, 24 + v * 0.4);
+          }
+        } else if (frame) {
+          px(T.furnaceFront, x, y, 96 + v, 96 + v, 98 + v);
+        } else {
+          px(T.furnaceFront, x, y, 122 + v, 122 + v, 124 + v);
+        }
       }
   }
   return c;
