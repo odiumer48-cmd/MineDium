@@ -97,6 +97,9 @@ export function GameScreen({ config, meta, restore, onError, onExit }: Props) {
           },
           onInventory: setSnap,
           onBench: () => {
+            try {
+              if (document.pointerLockElement) document.exitPointerLock();
+            } catch { /* игнорируем */ }
             engineRef.current?.setCraftSize(3);
             setInv("bench");
           },
@@ -125,6 +128,9 @@ export function GameScreen({ config, meta, restore, onError, onExit }: Props) {
         if (invRef.current) {
           setInv(null);
         } else {
+          try {
+            if (document.pointerLockElement) document.exitPointerLock();
+          } catch { /* игнорируем */ }
           eng.setCraftSize(2);
           setInv(config.mode === "creative" ? "palette" : "inv");
         }

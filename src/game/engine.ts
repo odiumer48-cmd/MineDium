@@ -378,7 +378,7 @@ export class GameEngine {
       ctx.fillStyle = "#ffffff"; ctx.fillRect(8, 8, 16, 16);
     });
     this.sun = new THREE.Mesh(
-      new THREE.PlaneGeometry(18, 18),
+      new THREE.PlaneGeometry(56, 56),
       new THREE.MeshBasicMaterial({ map: sunTex, fog: false, transparent: true }),
     );
     this.scene.add(this.sun);
@@ -390,22 +390,21 @@ export class GameEngine {
       ctx.fillStyle = "#f2f6fa"; ctx.fillRect(20, 8, 4, 4);
     });
     this.moon = new THREE.Mesh(
-      new THREE.PlaneGeometry(13, 13),
+      new THREE.PlaneGeometry(40, 40),
       new THREE.MeshBasicMaterial({ map: moonTex, fog: false, transparent: true }),
     );
     this.scene.add(this.moon);
 
-    // звёзды
-    const starCount = 320;
+    // звёзды — сфера вокруг начала координат, каждый кадр вешается над камерой
+    const starCount = 340;
     const sp = new Float32Array(starCount * 3);
-    const cx = this.world.sx / 2, cz = this.world.sz / 2;
     for (let i = 0; i < starCount; i++) {
       const a = Math.random() * Math.PI * 2;
-      const e = Math.random() * Math.PI * 0.48 + 0.06;
-      const R = 240;
-      sp[i * 3] = cx + Math.cos(a) * Math.cos(e) * R;
-      sp[i * 3 + 1] = 10 + Math.sin(e) * R;
-      sp[i * 3 + 2] = cz + Math.sin(a) * Math.cos(e) * R;
+      const e = Math.random() * Math.PI * 0.47 + 0.06;
+      const R = 468;
+      sp[i * 3] = Math.cos(a) * Math.cos(e) * R;
+      sp[i * 3 + 1] = Math.sin(e) * R;
+      sp[i * 3 + 2] = Math.sin(a) * Math.cos(e) * R;
     }
     const sg = new THREE.BufferGeometry();
     sg.setAttribute("position", new THREE.BufferAttribute(sp, 3));
@@ -693,7 +692,9 @@ export class GameEngine {
     this.zoomHeld = false;
     if (this.mining) this.setMining(null);
     if (p) {
-      if (document.pointerLockElement === this.canvas) document.exitPointerLock();
+      try {
+        document.exitPointerLock();
+      } catch { /* игнорируем */ }
     } else {
       this.lastT = performance.now();
       this.lock();
@@ -1551,13 +1552,19 @@ export class GameEngine {
     dl = dl * dl * (3 - 2 * dl);
     this.daylight = dl;
 
-    const cx = this.world.sx / 2, cz = this.world.sz / 2;
-    this.sun.position.set(cx + Math.sin(ang) * 130, 24 + elev * 105, cz + 45);
+    // солнце, луна и звёзды — «небесная сфера» на фиксированной дистанции от камеры:
+    // они всегда за рельефом и не могут оказаться «внутри» стен или гор
+    const sdx = Math.sin(ang), sdy = elev, sdz = 0.32;
+    const sl = Math.hypot(sdx, sdy, sdz) || 1;
+    const cp = this.camera.position;
+    const SKY_R = 470;
+    this.sun.position.set(cp.x + (sdx / sl) * SKY_R, cp.y + (sdy / sl) * SKY_R, cp.z + (sdz / sl) * SKY_R);
     this.sun.quaternion.copy(this.camera.quaternion);
     (this.sun.material as THREE.MeshBasicMaterial).opacity = clamp01((elev + 0.12) * 2.2);
-    this.moon.position.set(cx - Math.sin(ang) * 130, 24 - elev * 105, cz + 45);
+    this.moon.position.set(cp.x - (sdx / sl) * SKY_R, cp.y - (sdy / sl) * SKY_R, cp.z - (sdz / sl) * SKY_R);
     this.moon.quaternion.copy(this.camera.quaternion);
     (this.moon.material as THREE.MeshBasicMaterial).opacity = clamp01((-elev + 0.12) * 2.2);
+    this.stars.position.copy(cp);
     (this.stars.material as THREE.PointsMaterial).opacity = (1 - dl) * 0.9;
 
     // небо: ночь → закат → день
