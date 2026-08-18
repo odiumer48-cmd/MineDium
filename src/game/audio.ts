@@ -1,12 +1,31 @@
 import type { SoundKind } from "./blocks";
 
-/** Крошечный WebAudio-синтезатор: звуки блоков + редкие эмбиент-аккорды «как у C418» */
+/**
+ * WebAudio-синтезатор: блочные звуки + фоновая музыка.
+ * Музыка — процедурный эмбиент в духе ранних саундтреков Minecraft:
+ * спокойные аккорды, арпеджио, бас и «космический» дилэй.
+ */
 export class GameAudio {
   private ctx: AudioContext | null = null;
   private master: GainNode | null = null;
+  private musicBus: GainNode | null = null;
+  private delaySend: GainNode | null = null;
   private noiseBuf: AudioBuffer | null = null;
-  private nextNoteAt = 0;
-  private started = false;
+
+  // музыкальное состояние
+  private musicOn = true;
+  private mStarted = false;
+  private mNextT = 0; // время следующей восьмой (ctx.currentTime)
+  private mBeat = 0; // счётчик восьмых
+  private mChord = 0;
+  private mOrder: number[] = [0, 1, 2, 3];
+  private mWalk = 2;
+
+  constructor() {
+    try {
+      this.musicOn = localStorage.getItem("mc_music") !== "0";
+    } catch { /* приватный режим — музыка просто включена */ }
+  }
 
   ensure() {
     if (!this.ctx) {
@@ -19,6 +38,7 @@ export class GameAudio {
         this.noiseBuf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
         const d = this.noiseBuf.getChannelData(0);
         for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+        this.buildMusicBus();
       } catch {
         this.ctx = null;
       }
@@ -30,6 +50,43 @@ export class GameAudio {
     return !!this.ctx && !!this.master;
   }
 
+  private buildMusicBus() {
+    const ctx = this.ctx!;
+    this.musicBus = ctx.createGain();
+    this.musicBus.gain.value = this.musicOn ? 0.5 : 0;
+    this.musicBus.connect(this.master!);
+    // дилэй для «пространства»
+    const delay = ctx.createDelay(1.2);
+    delay.delayTime.value = 0.42;
+    const fb = ctx.createGain();
+    fb.gain.value = 0.34;
+    const wet = ctx.createGain();
+    wet.gain.value = 0.3;
+    const lp = ctx.createBiquadFilter();
+    lp.type = "lowpass";
+    lp.frequency.value = 1800;
+    delay.connect(fb).connect(delay);
+    delay.connect(lp).connect(wet).connect(this.musicBus);
+    this.delaySend = ctx.createGain();
+    this.delaySend.gain.value = 1;
+    this.delaySend.connect(delay);
+  }
+
+  toggleMusic(): boolean {
+    this.musicOn = !this.musicOn;
+    try {
+      localStorage.setItem("mc_music", this.musicOn ? "1" : "0");
+    } catch { /* ignore */ }
+    if (this.musicBus && this.ctx) {
+      const t = this.ctx.currentTime;
+      this.musicBus.gain.cancelScheduledValues(t);
+      this.musicBus.gain.setValueAtTime(this.musicBus.gain.value, t);
+      this.musicBus.gain.linearRampToValueAtTime(this.musicOn ? 0.5 : 0, t + 0.5);
+    }
+    return this.musicOn;
+  }
+
+  // ---------- примитивы ----------
   private noiseBurst(freq: number, q: number, dur: number, gain: number) {
     if (!this.ready) return;
     const ctx = this.ctx!;
@@ -64,6 +121,98 @@ export class GameAudio {
     o.stop(t + dur + 0.02);
   }
 
+  /** Нота для музыки (в будущем времени, через musicBus + дилэй) */
+  private note(freq: number, t: number, dur: number, gain: number, type: OscillatorType, sendDelay = 1) {
+    if (!this.ctx || !this.musicBus || !this.delaySend) return;
+    const o = this.ctx.createOscillator();
+    o.type = type;
+    o.frequency.value = freq;
+    o.detune.value = (Math.random() - 0.5) * 7;
+    const lp = this.ctx.createBiquadFilter();
+    lp.type = "lowpass";
+    lp.frequency.value = Math.min(5200, freq * 6);
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(gain, t + 0.025);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    o.connect(lp).connect(g);
+    g.connect(this.musicBus);
+    if (sendDelay > 0) {
+      const s = this.ctx.createGain();
+      s.gain.value = sendDelay * 0.5;
+      g.connect(s).connect(this.delaySend);
+    }
+    o.start(t);
+    o.stop(t + dur + 0.05);
+  }
+
+  // ---------- музыкальный секвенсор ----------
+  private static ROOTS = [130.81, 110.0, 87.31, 98.0]; // C Am F G
+  private static MINOR = [false, true, false, false];
+  private static VOICE_MAJ = [0, 7, 12, 16, 19];
+  private static VOICE_MIN = [0, 7, 12, 15, 19];
+  private static EIGHTH = 60 / 72 / 2; // 72 BPM, восьмые
+
+  private scheduleMusic() {
+    if (!this.ctx) return;
+    const ahead = this.ctx.currentTime + 0.7;
+    if (!this.mStarted) {
+      this.mStarted = true;
+      this.mNextT = this.ctx.currentTime + 0.3;
+      this.shuffleOrder();
+    }
+    while (this.mNextT < ahead) {
+      this.playStep(this.mBeat, this.mNextT);
+      this.mBeat++;
+      this.mNextT += GameAudio.EIGHTH;
+    }
+  }
+
+  private shuffleOrder() {
+    this.mOrder = [0, 1, 2, 3].sort(() => Math.random() - 0.5);
+  }
+
+  private playStep(beat: number, t: number) {
+    const eighthInBar = beat % 16; // 2 такта по 4 доли на аккорд
+    const chordIdx = this.mOrder[Math.floor(beat / 16) % 4];
+    if (eighthInBar === 0) {
+      this.mChord = chordIdx;
+      if (Math.floor(beat / 16) % 4 === 3 && Math.random() < 0.5) this.shuffleOrder();
+    }
+    const root = GameAudio.ROOTS[this.mChord];
+    const voice = GameAudio.MINOR[this.mChord] ? GameAudio.VOICE_MIN : GameAudio.VOICE_MAJ;
+
+    // бас на каждую долю
+    if (beat % 2 === 0) {
+      const b = root / 2 * (eighthInBar === 8 && Math.random() < 0.4 ? 1.5 : 1);
+      this.note(b, t, 2.6, 0.085, "sine", 0);
+    }
+    // арпеджио — случайное блуждание по голосам аккорда
+    if (Math.random() < 0.82) {
+      const step = Math.random() < 0.7 ? (Math.random() < 0.5 ? 1 : -1) : Math.floor(Math.random() * 3) - 1;
+      this.mWalk = Math.max(0, Math.min(voice.length - 1, this.mWalk + step));
+      const f = root * Math.pow(2, voice[this.mWalk] / 12);
+      this.note(f, t, 1.5, 0.05, "triangle", 1);
+    }
+    // редкая «мелодия» октавой выше
+    if (beat % 2 === 1 && Math.random() < 0.16) {
+      const iv = voice[Math.floor(Math.random() * voice.length)] + 12;
+      this.note(root * Math.pow(2, iv / 12) * 2, t, 3.2, 0.035, "sine", 1);
+    }
+    // воздушная подложка в начале аккорда
+    if (eighthInBar === 0) {
+      this.note(root, t, 6.5, 0.03, "sine", 0.4);
+      this.note(root * Math.pow(2, (voice[3] ?? 16) / 12), t, 6.5, 0.022, "sine", 0.4);
+    }
+  }
+
+  /** Вызывать каждый кадр */
+  update() {
+    if (!this.ready) return;
+    this.scheduleMusic();
+  }
+
+  // ---------- звуки ----------
   breakSound(kind: SoundKind) {
     switch (kind) {
       case "hard":
@@ -89,23 +238,33 @@ export class GameAudio {
     }
   }
 
+  /** Тик копания (частота зависит от материала) */
+  digTick(kind: SoundKind) {
+    const base =
+      kind === "hard" ? 240 : kind === "wood" ? 330 : kind === "sand" ? 640 :
+      kind === "plant" ? 1000 : kind === "glass" ? 2600 : 420;
+    this.noiseBurst(base + Math.random() * base * 0.35, 1.6, 0.05, 0.16);
+  }
+
+  toolBreak() {
+    this.blip(320, 90, 0.22, 0.2, "sawtooth");
+    this.noiseBurst(900, 1.5, 0.12, 0.2);
+  }
+
   place() {
     this.blip(330, 235, 0.06, 0.14, "square");
     this.noiseBurst(900, 1.5, 0.05, 0.1);
   }
 
-  /** Подбор предмета — короткий звонкий «поп» */
   pickup() {
     this.blip(660 + Math.random() * 120, 1180, 0.07, 0.11, "square");
   }
 
-  /** Крафт — щелчок + мягкий звон */
   craft() {
     this.noiseBurst(1500, 2.5, 0.04, 0.12);
     this.blip(520, 780, 0.12, 0.09, "triangle");
   }
 
-  /** Отказ (пустой слот / занято) */
   deny() {
     this.blip(180, 120, 0.06, 0.08, "square");
   }
@@ -131,42 +290,5 @@ export class GameAudio {
 
   step() {
     this.noiseBurst(300 + Math.random() * 120, 1.4, 0.045, 0.05);
-  }
-
-  /** Редкие мягкие аккорды на фоне */
-  update(timeSec: number) {
-    if (!this.ready) return;
-    if (!this.started) {
-      this.started = true;
-      this.nextNoteAt = timeSec + 4;
-      return;
-    }
-    if (timeSec < this.nextNoteAt) return;
-    this.nextNoteAt = timeSec + 9 + Math.random() * 9;
-    const roots = [196.0, 220.0, 246.9, 261.6, 293.7, 329.6];
-    const root = roots[Math.floor(Math.random() * roots.length)];
-    const sets = [
-      [0, 7, 12],
-      [0, 4, 7],
-      [0, 5, 12],
-      [0, 7],
-      [0, 12],
-    ];
-    const set = sets[Math.floor(Math.random() * sets.length)];
-    const ctx = this.ctx!;
-    const t = ctx.currentTime;
-    for (const iv of set) {
-      const o = ctx.createOscillator();
-      o.type = "sine";
-      o.frequency.value = root * Math.pow(2, iv / 12);
-      o.detune.value = (Math.random() - 0.5) * 8;
-      const g = ctx.createGain();
-      g.gain.setValueAtTime(0.0001, t);
-      g.gain.exponentialRampToValueAtTime(0.045, t + 1.6);
-      g.gain.exponentialRampToValueAtTime(0.0001, t + 7);
-      o.connect(g).connect(this.master!);
-      o.start(t);
-      o.stop(t + 7.2);
-    }
   }
 }

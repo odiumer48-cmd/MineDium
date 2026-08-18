@@ -1,20 +1,28 @@
 import { useCallback, useEffect, useState } from "react";
 import { TitleScreen } from "./components/TitleScreen";
 import { HelpOverlay } from "./components/HelpOverlay";
-import { GameScreen } from "./components/GameScreen";
+import { GameScreen, type WorldMeta } from "./components/GameScreen";
 import { WorldCreateScreen } from "./components/WorldCreateScreen";
+import { WorldsScreen } from "./components/WorldsScreen";
 import { WORLD_TYPES, type WorldConfig } from "./game/blocks";
 import { T, getTileDataURL } from "./game/textures";
+import { decodeBlocks, getWorld, newWorldId, type RestoreData, type WorldRecord } from "./game/save";
 
-type Screen = "title" | "create" | "loading" | "game" | "error";
+type Screen = "title" | "create" | "worlds" | "loading" | "game" | "error";
 
-function LoadingScreen({ config }: { config: WorldConfig }) {
+interface Pending {
+  meta: WorldMeta;
+  config: WorldConfig;
+  record?: WorldRecord;
+}
+
+function LoadingScreen({ pending, decoding }: { pending: Pending; decoding: boolean }) {
   const [dots, setDots] = useState("");
   useEffect(() => {
     const t = setInterval(() => setDots((d) => (d.length >= 3 ? "" : d + ".")), 320);
     return () => clearInterval(t);
   }, []);
-  const typeName = WORLD_TYPES.find((w) => w.id === config.type)?.name ?? config.type;
+  const typeName = WORLD_TYPES.find((w) => w.id === pending.config.type)?.name ?? pending.config.type;
   return (
     <div className="fixed inset-0 flex flex-col items-center justify-center overflow-hidden">
       <div
@@ -24,16 +32,19 @@ function LoadingScreen({ config }: { config: WorldConfig }) {
       <div className="absolute inset-0 bg-black/45" />
       <div className="relative z-10 text-center fade-up px-4">
         <div className="font-display text-white text-base md:text-xl mc-shadow mb-7">
-          ГЕНЕРАЦИЯ МИРА{dots}
+          {decoding ? "ЗАГРУЗКА МИРА" : "ГЕНЕРАЦИЯ МИРА"}{dots}
         </div>
         <div className="w-[300px] md:w-[420px] h-[22px] mx-auto border-[3px] border-black bg-[#161618] shadow-[inset_0_0_0_2px_rgba(255,255,255,0.14)] overflow-hidden">
           <div className="h-full w-full bg-[#7cbd4a] loadbar" style={{ transformOrigin: "left" }} />
         </div>
         <p className="font-body text-white/65 text-[14px] mt-6">
-          {typeName} · {config.mode === "creative" ? "Креатив" : "Выживание"} · сид {String(config.seed)}
+          «{pending.meta.name}» · {typeName} · {pending.config.mode === "creative" ? "Креатив" : "Выживание"}
+          {!decoding && <> · сид {String(pending.config.seed)}</>}
           <br />
           <span className="text-white/45 text-[13px]">
-            Насыпаем холмы, разливаем озёра, сажаем деревья, вешаем солнце…
+            {decoding
+              ? "Достаём мир из сундука сохранений…"
+              : "Насыпаем холмы, разливаем озёра, сажаем деревья, вешаем солнце…"}
           </span>
         </p>
       </div>
@@ -45,42 +56,89 @@ export default function App() {
   const [screen, setScreen] = useState<Screen>("title");
   const [showHelp, setShowHelp] = useState(false);
   const [gameError, setGameError] = useState("");
-  const [config, setConfig] = useState<WorldConfig | null>(null);
+  const [pending, setPending] = useState<Pending | null>(null);
+  const [restore, setRestore] = useState<RestoreData | null>(null);
+  const [decoding, setDecoding] = useState(false);
 
   const handleGameError = useCallback((message: string) => {
     setGameError(message);
     setScreen("error");
   }, []);
 
+  // новый мир
+  const startNew = useCallback((cfg: WorldConfig, name: string) => {
+    const p: Pending = {
+      meta: { id: newWorldId(), name: name.trim() || "Безымянный мир", created: Date.now() },
+      config: cfg,
+    };
+    setPending(p);
+    setRestore(null);
+    setDecoding(false);
+    setScreen("loading");
+  }, []);
+
+  // загрузка существующего мира
+  const openWorld = useCallback((id: string) => {
+    const rec = getWorld(id);
+    if (!rec) return;
+    const p: Pending = {
+      meta: { id: rec.id, name: rec.name, created: rec.created },
+      config: { type: rec.type, mode: rec.mode, seed: rec.seed },
+      record: rec,
+    };
+    setPending(p);
+    setDecoding(true);
+    setScreen("loading");
+    // декодируем блоки в следующем кадре, чтобы экран загрузки успел отрисоваться
+    requestAnimationFrame(() => {
+      try {
+        const blocks = decodeBlocks(rec.blocks);
+        setRestore({ blocks, player: rec.player, inv: rec.inv });
+        setDecoding(false);
+      } catch {
+        setGameError("Сохранение повреждено и не может быть прочитано.");
+        setScreen("error");
+      }
+    });
+  }, []);
+
   // даём экрану загрузки отрисоваться до тяжёлого конструктора движка
   useEffect(() => {
     if (screen !== "loading") return;
+    if (decoding) return; // ждём окончания декодирования
     const t = setTimeout(() => setScreen("game"), 220);
     return () => clearTimeout(t);
-  }, [screen]);
+  }, [screen, decoding]);
 
   return (
     <div className="fixed inset-0 bg-black">
       {screen === "title" && (
         <TitleScreen
           onPlay={() => setScreen("create")}
+          onWorlds={() => setScreen("worlds")}
           onHelp={() => setShowHelp(true)}
         />
       )}
       {screen === "create" && (
         <WorldCreateScreen
           onBack={() => setScreen("title")}
-          onStart={(cfg) => {
-            setConfig(cfg);
-            setScreen("loading");
-          }}
+          onStart={startNew}
         />
       )}
-      {screen === "loading" && config && <LoadingScreen config={config} />}
-      {screen === "game" && config && (
+      {screen === "worlds" && (
+        <WorldsScreen
+          onBack={() => setScreen("title")}
+          onNew={() => setScreen("create")}
+          onOpen={openWorld}
+        />
+      )}
+      {screen === "loading" && pending && <LoadingScreen pending={pending} decoding={decoding} />}
+      {screen === "game" && pending && (
         <GameScreen
-          key={`${config.type}-${config.mode}-${String(config.seed)}`}
-          config={config}
+          key={pending.meta.id}
+          config={pending.config}
+          meta={pending.meta}
+          restore={restore ?? undefined}
           onError={handleGameError}
           onExit={() => setScreen("title")}
         />

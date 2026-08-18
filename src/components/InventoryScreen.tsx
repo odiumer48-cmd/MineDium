@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import type { InvSnapshot } from "../game/engine";
 import type { Slot } from "../game/inventory";
-import { ALL_BLOCKS, RECIPES, type Recipe } from "../game/inventory";
+import { ALL_BLOCKS, RECIPES, itemIcon, itemName, type Recipe } from "../game/inventory";
 import { BLOCKS } from "../game/blocks";
 import { getTileDataURL } from "../game/textures";
 
@@ -25,6 +25,7 @@ function SlotView({
   onDown?: (right: boolean) => void;
 }) {
   const def = slot ? BLOCKS[slot.id] : null;
+  const title = slot ? itemName(slot.id) : "";
   return (
     <div
       className={`inv-slot ${highlight ? "sel" : ""} ${ghost ? "ghost" : ""}`}
@@ -36,17 +37,20 @@ function SlotView({
       }}
       onContextMenu={(e) => e.preventDefault()}
     >
-      {slot && def && (
+      {slot && (
         <>
           <img
-            src={getTileDataURL(def.tiles[2])}
-            alt={def.name}
+            src={itemIcon(slot.id)}
+            alt={title}
             className="pixelated inv-icon"
             style={{ width: size - 12, height: size - 12 }}
             draggable={false}
           />
           {slot.n > 1 && (
             <span className="inv-count">{slot.n}</span>
+          )}
+          {slot.tier != null && (
+            <span className="inv-tier">{slot.tier}</span>
           )}
         </>
       )}
@@ -87,7 +91,7 @@ function RecipeCard({ r }: { r: Recipe }) {
       <Arrow />
       <div className="flex items-center gap-2">
         <img
-          src={getTileDataURL(BLOCKS[r.out.id].tiles[2])}
+          src={itemIcon(r.out.id)}
           alt=""
           className="pixelated w-8 h-8 bg-black/40 border border-black/60"
         />
@@ -226,7 +230,7 @@ export function InventoryScreen({
           style={{ left: mouse.x - 18, top: mouse.y - 18 }}
         >
           <img
-            src={getTileDataURL(BLOCKS[snap.cursor.id].tiles[2])}
+            src={itemIcon(snap.cursor.id)}
             alt=""
             className="pixelated w-9 h-9 drop-shadow-[2px_2px_0_rgba(0,0,0,0.8)]"
           />

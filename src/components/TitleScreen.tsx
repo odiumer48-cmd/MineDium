@@ -18,6 +18,7 @@ const SPLASHES = [
 
 interface Props {
   onPlay: () => void;
+  onWorlds: () => void;
   onHelp: () => void;
 }
 

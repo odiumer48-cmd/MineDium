@@ -1,7 +1,6 @@
 import { useEffect, useRef } from "react";
 import type { HudData, HotbarCell } from "../game/engine";
-import { BLOCKS } from "../game/blocks";
-import { getTileDataURL } from "../game/textures";
+import { itemIcon } from "../game/inventory";
 
 interface Props {
   hud: HudData;
@@ -44,7 +43,7 @@ export function Hud({ hud, hotbar, selected, toast }: Props) {
     hotbar.forEach((cell, i) => {
       const el = iconRefs.current[i];
       if (!el) return;
-      el.src = cell.id > 0 ? getTileDataURL(BLOCKS[cell.id].tiles[2]) : "";
+      el.src = cell.id > 0 ? itemIcon(cell.id) : "";
       el.style.display = cell.id > 0 ? "block" : "none";
     });
   }, [hotbar]);
@@ -147,6 +146,18 @@ export function Hud({ hud, hotbar, selected, toast }: Props) {
               {cell.count != null && (
                 <span className="absolute bottom-[1px] right-[3px] font-display text-[8px] text-white mc-shadow">
                   {cell.count}
+                </span>
+              )}
+              {cell.maxDur != null && cell.dur != null && (
+                <span className="absolute bottom-[4px] left-[6px] right-[6px] h-[4px] bg-black/70 border border-black/80">
+                  <span
+                    className="block h-full"
+                    style={{
+                      width: `${Math.max(0, Math.min(100, (cell.dur / cell.maxDur) * 100))}%`,
+                      background:
+                        cell.dur / cell.maxDur > 0.5 ? "#5ee05e" : cell.dur / cell.maxDur > 0.2 ? "#ffd94a" : "#ff5a4a",
+                    }}
+                  />
                 </span>
               )}
               <span className="absolute top-[1px] left-[3px] font-display text-[7px] text-white/70 mc-shadow">

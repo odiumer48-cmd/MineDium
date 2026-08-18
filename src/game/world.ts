@@ -83,6 +83,16 @@ export class World {
     this.data[this.idx(x, y, z)] = id;
   }
 
+  /** Загрузить сохранённые данные и пересчитать свет */
+  loadFrom(data: Uint8Array) {
+    if (data.length !== this.data.length) {
+      throw new Error("Несоответствие размера мира");
+    }
+    this.data.set(data);
+    for (let x = 0; x < this.sx; x++)
+      for (let z = 0; z < this.sz; z++) this.recomputeColumn(x, z);
+  }
+
   /** Пересчёт столба света после изменения блока */
   recomputeColumn(x: number, z: number) {
     if (x < 0 || z < 0 || x >= this.sx || z >= this.sz) return;

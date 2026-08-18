@@ -440,6 +440,89 @@ export function getTileDataURL(tile: number): string {
   return getTileCanvas(tile).toDataURL();
 }
 
+// ---------- иконки кирок ----------
+const PICK_COLORS: Record<number, { head: string; hi: string; lo: string }> = {
+  1: { head: "#a8824c", hi: "#c9a266", lo: "#7d5f35" },
+  2: { head: "#9a9a9a", hi: "#c0c0c0", lo: "#6e6e6e" },
+  3: { head: "#dcdcdc", hi: "#ffffff", lo: "#a4a4a4" },
+  4: { head: "#4aedd9", hi: "#a6fff2", lo: "#22b3a0" },
+};
+const toolIconCache = new Map<number, string>();
+
+export function getToolIconDataURL(tier: number): string {
+  const hit = toolIconCache.get(tier);
+  if (hit) return hit;
+  const c = document.createElement("canvas");
+  c.width = c.height = TILE;
+  const ctx = c.getContext("2d")!;
+  const col = PICK_COLORS[tier] ?? PICK_COLORS[1];
+  const px = (x: number, y: number, color: string) => {
+    if (x < 0 || y < 0 || x >= TILE || y >= TILE) return;
+    ctx.fillStyle = color;
+    ctx.fillRect(x, y, 1, 1);
+  };
+  // рукоять — по диагонали вниз-влево
+  for (let i = 0; i < 12; i++) {
+    const x = 10 - Math.round(i * 0.75);
+    const y = 3 + i;
+    px(x, y, "#6d4c2a");
+    px(x - 1, y, "#8a6238");
+    px(x, y - 1, "#8a6238");
+  }
+  // голова кирки — дуга сверху
+  for (let x = 2; x <= 13; x++) {
+    px(x, 1, col.head);
+    px(x, 2, x <= 4 || x >= 11 ? col.lo : col.head);
+  }
+  for (let x = 4; x <= 11; x++) px(x, 0, col.hi);
+  px(2, 3, col.lo); px(3, 3, col.head);
+  px(13, 3, col.lo); px(12, 3, col.head);
+  px(2, 4, col.lo); px(13, 4, col.lo);
+  const url = c.toDataURL();
+  toolIconCache.set(tier, url);
+  return url;
+}
+
+// ---------- трещины разрушения (5 стадий) ----------
+const crackCache = new Map<number, HTMLCanvasElement>();
+
+export function getCrackCanvas(stage: number): HTMLCanvasElement {
+  const hit = crackCache.get(stage);
+  if (hit) return hit;
+  const c = document.createElement("canvas");
+  c.width = c.height = TILE;
+  const ctx = c.getContext("2d")!;
+  ctx.clearRect(0, 0, TILE, TILE);
+  const rnd = mulberry32(777 + stage * 31);
+  const cracks = 2 + stage * 2;
+  for (let k = 0; k < cracks; k++) {
+    let x = Math.floor(rnd() * TILE);
+    let y = Math.floor(rnd() * TILE);
+    const steps = 4 + stage * 3 + Math.floor(rnd() * 4);
+    for (let s = 0; s < steps; s++) {
+      ctx.fillStyle = rnd() < 0.3 ? "rgba(0,0,0,0.75)" : "rgba(20,18,16,0.6)";
+      ctx.fillRect(x, y, 1, 1);
+      if (stage >= 2 && rnd() < 0.4) ctx.fillRect(x + 1, y, 1, 1);
+      const d = Math.floor(rnd() * 4);
+      x += d === 0 ? 1 : d === 1 ? -1 : 0;
+      y += d === 2 ? 1 : d === 3 ? -1 : 0;
+      x = (x + TILE) % TILE;
+      y = (y + TILE) % TILE;
+    }
+  }
+  if (stage >= 3) {
+    ctx.fillStyle = "rgba(0,0,0,0.4)";
+    for (let i = 0; i < TILE; i++) {
+      if (rnd() < 0.5) ctx.fillRect(i, 0, 1, 1);
+      if (rnd() < 0.5) ctx.fillRect(i, TILE - 1, 1, 1);
+      if (rnd() < 0.5) ctx.fillRect(0, i, 1, 1);
+      if (rnd() < 0.5) ctx.fillRect(TILE - 1, i, 1, 1);
+    }
+  }
+  crackCache.set(stage, c);
+  return c;
+}
+
 /** Палитра цветов тайла — для частиц при разрушении блока */
 export function sampleTileColors(tile: number, count = 8): [number, number, number][] {
   let cached = colorCache.get(tile);

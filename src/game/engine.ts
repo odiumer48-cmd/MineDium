@@ -2,12 +2,14 @@ import * as THREE from "three";
 import { CHUNK, SEA_LEVEL, World } from "./world";
 import { AIR, BLOCKS, CRAFTING_TABLE, FURNACE, WATER, type GameMode, type WorldConfig } from "./blocks";
 import { buildChunkMeshes } from "./mesher";
-import { getAtlasCanvas, getTileCanvas, sampleTileColors } from "./textures";
+import { getAtlasCanvas, getCrackCanvas, getTileCanvas, sampleTileColors } from "./textures";
 import { GameAudio } from "./audio";
 import {
   Inventory, matchRecipe, dropFor, CREATIVE_DEFAULT,
+  breakTime, canHarvest, isTool,
   type Slot, type Stack,
 } from "./inventory";
+import type { InvSave, PlayerSave, RestoreData } from "./save";
 
 export interface HudData {
   fps: number;
@@ -28,6 +30,9 @@ export interface HudData {
 export interface HotbarCell {
   id: number;
   count: number | null;
+  /** прочность инструмента (если есть) */
+  dur?: number;
+  maxDur?: number;
 }
 
 export interface InvSnapshot {
@@ -51,6 +56,7 @@ export interface EngineCallbacks {
   onInventory: (s: InvSnapshot) => void;
   /** игрок ткнул ПКМ по верстаку */
   onBench: () => void;
+  onToast?: (s: string) => void;
 }
 
 interface Particle {
@@ -134,6 +140,14 @@ export class GameEngine {
   private wasFeetInWater = false;
   private bubbleTimer = 0;
 
+  // копание блоков (удержание ЛКМ)
+  private lmbHeld = false;
+  private mining: { x: number; y: number; z: number; id: number; t: number; need: number } | null = null;
+  private crackMesh!: THREE.Mesh;
+  private crackMat!: THREE.MeshBasicMaterial;
+  private crackTexs: THREE.Texture[] = [];
+  private digTickT = 0;
+
   // эффекты
   private highlight: THREE.LineSegments;
   private particles: Particle[] = [];
@@ -174,7 +188,7 @@ export class GameEngine {
   private hudTimer = 0;
   private disposed = false;
 
-  constructor(canvas: HTMLCanvasElement, cb: EngineCallbacks, config: WorldConfig) {
+  constructor(canvas: HTMLCanvasElement, cb: EngineCallbacks, config: WorldConfig, restore?: RestoreData) {
     this.canvas = canvas;
     this.cb = cb;
     this.config = config;
@@ -199,27 +213,45 @@ export class GameEngine {
     this.matCutout = new THREE.MeshBasicMaterial({ map: this.atlasTex, vertexColors: true, alphaTest: 0.5 });
     this.matTrans = new THREE.MeshBasicMaterial({ map: this.atlasTex, vertexColors: true, transparent: true, depthWrite: false, side: THREE.DoubleSide });
 
-    // мир
+    // мир: загрузка сохранения или генерация
     this.world = new World(80, 48, 80);
-    this.world.generate(config.type, config.seed);
+    if (restore) {
+      this.world.loadFrom(restore.blocks);
+      const p = restore.player;
+      this.pos.set(p.x, p.y, p.z);
+      this.spawnPos.copy(this.pos);
+      this.yaw = p.yaw;
+      this.pitch = p.pitch;
+      this.health = p.health;
+      this.air = p.air;
+      this.slot = Math.max(0, Math.min(8, p.slot));
+      if (config.mode === "creative") this.flying = p.flying;
+      const iv = restore.inv;
+      this.inv.hotbar = iv.hotbar.slice(0, 9);
+      this.inv.main = iv.main.slice(0, 27);
+      this.gridSize = iv.gridSize === 3 ? 3 : 2;
+      this.inv.grid = iv.grid.slice(0, this.gridSize * this.gridSize);
+      if (config.mode === "creative" && iv.hotbarIds?.length) this.hotbarIds = iv.hotbarIds.slice(0, 9);
+    } else {
+      this.world.generate(config.type, config.seed);
+      // спавн — сухое место рядом с центром
+      const c0 = Math.floor(this.world.sx / 2);
+      let sx = c0, sz = c0;
+      outer: for (let r = 0; r < 24; r++) {
+        for (let dx = -r; dx <= r; dx++) {
+          for (let dz = -r; dz <= r; dz++) {
+            const x = c0 + dx, z = c0 + dz;
+            const top = this.world.topSolid(x, z);
+            if (top > SEA_LEVEL && this.world.get(x, top, z) !== WATER) { sx = x; sz = z; break outer; }
+          }
+        }
+      }
+      this.spawnPos.set(sx + 0.5, this.world.topSolid(sx, sz) + 1.02, sz + 0.5);
+      this.pos.copy(this.spawnPos);
+    }
     const ccx = this.world.sx / CHUNK;
     const ccz = this.world.sz / CHUNK;
     for (let cx = 0; cx < ccx; cx++) for (let cz = 0; cz < ccz; cz++) this.rebuildChunk(cx, cz);
-
-    // спавн — сухое место рядом с центром
-    const c0 = Math.floor(this.world.sx / 2);
-    let sx = c0, sz = c0;
-    outer: for (let r = 0; r < 24; r++) {
-      for (let dx = -r; dx <= r; dx++) {
-        for (let dz = -r; dz <= r; dz++) {
-          const x = c0 + dx, z = c0 + dz;
-          const top = this.world.topSolid(x, z);
-          if (top > SEA_LEVEL && this.world.get(x, top, z) !== WATER) { sx = x; sz = z; break outer; }
-        }
-      }
-    }
-    this.spawnPos.set(sx + 0.5, this.world.topSolid(sx, sz) + 1.02, sz + 0.5);
-    this.pos.copy(this.spawnPos);
 
     // подсветка блока
     this.highlight = new THREE.LineSegments(
@@ -240,6 +272,22 @@ export class GameEngine {
     const points = new THREE.Points(this.pGeo, pMat);
     points.frustumCulled = false;
     this.scene.add(points);
+
+    // оверлей трещин при копании
+    for (let s = 0; s < 5; s++) {
+      const t = new THREE.CanvasTexture(getCrackCanvas(s));
+      t.magFilter = THREE.NearestFilter;
+      t.minFilter = THREE.NearestFilter;
+      t.generateMipmaps = false;
+      this.crackTexs.push(t);
+    }
+    this.crackMat = new THREE.MeshBasicMaterial({
+      map: this.crackTexs[0], transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2,
+    });
+    this.crackMesh = new THREE.Mesh(new THREE.BoxGeometry(1.006, 1.006, 1.006), this.crackMat);
+    this.crackMesh.visible = false;
+    this.crackMesh.renderOrder = 3;
+    this.scene.add(this.crackMesh);
 
     this.buildSkyDecor();
     this.buildHand();
@@ -360,7 +408,8 @@ export class GameEngine {
   private currentBlockId(): number | null {
     if (this.config.mode === "creative") return this.hotbarIds[this.slot];
     const s = this.inv.hotbar[this.slot];
-    return s ? s.id : null;
+    if (!s || isTool(s.id)) return null; // с инструментом в руке блока нет
+    return s.id;
   }
 
   private setHandBlock() {
@@ -497,6 +546,8 @@ export class GameEngine {
     this.paused = p;
     this.keys.clear();
     this.drag.active = false;
+    this.lmbHeld = false;
+    if (this.mining) this.setMining(null);
     if (p) {
       if (document.pointerLockElement === this.canvas) document.exitPointerLock();
     } else {
@@ -529,6 +580,8 @@ export class GameEngine {
   private onLockChange = () => {
     this.locked = document.pointerLockElement === this.canvas;
     this.drag.active = false;
+    this.lmbHeld = false;
+    if (this.mining) this.setMining(null);
     if (this.locked) this.audio.ensure();
     this.cb.onLock(this.locked);
   };
@@ -549,23 +602,31 @@ export class GameEngine {
 
   private onMouseDown = (e: MouseEvent) => {
     if (this.paused || this.dead) return;
-    if (this.locked) {
-      if (e.button === 0) this.breakBlock();
-      else if (e.button === 2) this.placeBlock();
+    if (e.button === 0) {
+      if (!this.locked) {
+        this.drag.active = true;
+        this.drag.moved = 0;
+      }
+      if (this.config.mode === "creative") {
+        // в креативе блок ломается мгновенно по клику
+        if (this.locked || this.drag.moved < 8) this.breakInstant();
+      } else {
+        this.lmbHeld = true; // выживание: копать удержанием
+      }
       return;
     }
-    if (e.button === 0) {
-      this.drag.active = true;
-      this.drag.moved = 0;
-    } else if (e.button === 2) {
-      this.placeBlock();
-    }
+    if (e.button === 2) this.placeBlock();
   };
 
   private onMouseUp = (e: MouseEvent) => {
-    if (!this.locked && this.drag.active && e.button === 0) {
+    if (e.button !== 0) return;
+    this.lmbHeld = false;
+    this.setMining(null);
+    if (!this.locked && this.drag.active) {
       this.drag.active = false;
-      if (this.drag.moved < 8 && !this.paused && !this.dead) this.breakBlock();
+      if (this.drag.moved < 8 && !this.paused && !this.dead && this.config.mode === "creative") {
+        this.breakInstant();
+      }
     }
   };
 
@@ -587,6 +648,10 @@ export class GameEngine {
     if (e.code === "KeyF" && this.config.mode === "creative") {
       this.flying = !this.flying;
       this.vel.y = 0;
+    }
+    if (e.code === "KeyM") {
+      const on = this.audio.toggleMusic();
+      this.cb.onToast?.(on ? "Музыка: вкл" : "Музыка: выкл");
     }
     if (e.code === "KeyP") this.cb.onPauseRequest();
   };
@@ -637,7 +702,8 @@ export class GameEngine {
     return null;
   }
 
-  private breakBlock() {
+  /** Креатив: мгновенное разрушение по клику */
+  private breakInstant() {
     if (this.dead) return;
     this.swingT = 1;
     this.recoilT = 1;
@@ -648,9 +714,93 @@ export class GameEngine {
     this.setBlock(hit.x, hit.y, hit.z, AIR);
     this.spawnBurst(hit.x + 0.5, hit.y + 0.5, hit.z + 0.5, def.tiles[2]);
     this.audio.breakSound(def.sound);
+  }
+
+  private setMining(m: { x: number; y: number; z: number; id: number; t: number; need: number } | null) {
+    this.mining = m;
+    this.crackMesh.visible = false;
+  }
+
+  /** Уровень кирки в руке (0 — рука) */
+  private heldToolTier(): number {
+    if (this.config.mode === "creative") return 99;
+    const s = this.inv.hotbar[this.slot];
+    return s?.tier ?? 0;
+  }
+
+  /** Износ инструмента в руке */
+  private wearTool() {
+    const s = this.inv.hotbar[this.slot];
+    if (!s || s.tier == null) return;
+    s.dur = (s.dur ?? 1) - 1;
+    if (s.dur <= 0) {
+      this.inv.hotbar[this.slot] = null;
+      this.audio.toolBreak();
+      this.cb.onToast?.("Кирка сломалась!");
+      this.emitInv();
+      this.setHandBlock();
+    }
+  }
+
+  /** Блок доломан: дроп с учётом инструмента */
+  private finishBreak(hit: { x: number; y: number; z: number; id: number }) {
+    const def = BLOCKS[hit.id];
+    this.setBlock(hit.x, hit.y, hit.z, AIR);
+    this.spawnBurst(hit.x + 0.5, hit.y + 0.5, hit.z + 0.5, def.tiles[2]);
+    this.audio.breakSound(def.sound);
+    this.swingT = 1;
+    this.recoilT = 1;
     if (this.config.mode === "survival") {
-      const drop = dropFor(hit.id);
-      if (drop != null) this.spawnItem(hit.x + 0.5, hit.y + 0.4, hit.z + 0.5, drop);
+      const tier = this.heldToolTier();
+      if (canHarvest(def.minPick, tier)) {
+        const drop = dropFor(hit.id);
+        if (drop != null) this.spawnItem(hit.x + 0.5, hit.y + 0.4, hit.z + 0.5, drop);
+        if (tier > 0) this.wearTool();
+      } else if (def.minPick > 0) {
+        this.cb.onToast?.("Нужна кирка — блок рассыпался");
+      }
+    }
+  }
+
+  /** Копание удержанием ЛКМ (только выживание) */
+  private updateMining(dt: number) {
+    const active =
+      this.lmbHeld && !this.paused && !this.dead &&
+      !(this.drag.active && this.drag.moved > 8);
+    if (!active || this.config.mode === "creative") {
+      if (this.mining) this.setMining(null);
+      return;
+    }
+    const hit = this.raycast(6);
+    if (!hit) { this.setMining(null); return; }
+    const def = BLOCKS[hit.id];
+    if (!def || !def.breakable) { this.setMining(null); return; }
+
+    const m = this.mining;
+    if (!m || m.x !== hit.x || m.y !== hit.y || m.z !== hit.z || m.id !== hit.id) {
+      const need = breakTime(def.hardness, def.minPick, this.heldToolTier());
+      this.setMining({ x: hit.x, y: hit.y, z: hit.z, id: hit.id, t: 0, need: Math.max(0.08, need) });
+    }
+    const cur = this.mining!;
+    cur.t += dt;
+
+    // звук и взмах руки
+    this.digTickT -= dt;
+    if (this.digTickT <= 0) {
+      this.digTickT = 0.15;
+      this.audio.digTick(def.sound);
+      this.swingT = Math.max(this.swingT, 0.6);
+    }
+
+    // трещины
+    const frac = Math.min(1, cur.t / cur.need);
+    this.crackMesh.visible = true;
+    this.crackMesh.position.set(hit.x + 0.5, hit.y + 0.5, hit.z + 0.5);
+    this.crackMat.map = this.crackTexs[Math.min(4, Math.floor(frac * 5))];
+
+    if (frac >= 1) {
+      this.finishBreak(hit);
+      this.setMining(null);
     }
   }
 
@@ -1127,10 +1277,11 @@ export class GameEngine {
     this.hurtT = Math.max(0, this.hurtT - dt * 2.2);
 
     this.updatePlayer(dt);
+    this.updateMining(dt);
     this.updateItems(dt);
     this.updateParticles(dt);
     this.updateSky(dt);
-    this.audio.update(this.elapsed);
+    this.audio.update();
 
     // камера
     this.recoilT = Math.max(0, this.recoilT - dt * 5);
@@ -1190,6 +1341,26 @@ export class GameEngine {
       this.emitHud(underwater);
     }
   };
+
+  /** Снимок мира и игрока для сохранения */
+  collectSave(): { blocks: Uint8Array; player: PlayerSave; inv: InvSave } {
+    return {
+      blocks: this.world.data,
+      player: {
+        x: this.pos.x, y: this.pos.y, z: this.pos.z,
+        yaw: this.yaw, pitch: this.pitch,
+        health: this.health, air: this.air,
+        flying: this.flying, slot: this.slot,
+      },
+      inv: {
+        hotbar: this.inv.hotbar.map((s) => (s ? { ...s } : null)),
+        main: this.inv.main.map((s) => (s ? { ...s } : null)),
+        grid: this.inv.grid.map((s) => (s ? { ...s } : null)),
+        gridSize: this.gridSize,
+        hotbarIds: [...this.hotbarIds],
+      },
+    };
+  }
 
   private emitHud(underwater: boolean) {
     this.cb.onHud({

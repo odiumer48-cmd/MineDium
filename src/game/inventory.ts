@@ -1,12 +1,43 @@
 import {
+  BLOCKS,
   BOOKSHELF, BRICK, CLAY, COAL, COBBLE, CRAFTING_TABLE, DIAMOND_ORE, DIRT, FURNACE,
   GLASS, GLOWSTONE, GOLD_ORE, GRASS, GRAVEL, IRON_ORE, LEAVES, LOG, MOSSY_COBBLE,
   OBSIDIAN, PLANKS, SAND, SANDSTONE, SNOW, STONE, STONE_BRICK,
 } from "./blocks";
+import { getTileDataURL, getToolIconDataURL } from "./textures";
 
-export interface Stack { id: number; n: number }
+export interface Stack {
+  id: number;
+  n: number;
+  /** для инструментов: уровень кирки 1..4 */
+  tier?: number;
+  /** для инструментов: оставшаяся прочность */
+  dur?: number;
+}
 export type Slot = Stack | null;
 export const STACK_MAX = 64;
+
+// ---------- инструменты ----------
+/** id предметов-инструментов: PICK_BASE + уровень */
+export const PICK_BASE = 100;
+export const PICK_MAX_DUR = [0, 60, 132, 251, 1562];
+export const PICK_NAMES = ["", "Деревянная кирка", "Каменная кирка", "Железная кирка", "Алмазная кирка"];
+/** множитель скорости копания по уровню (0 = рука) */
+export const PICK_SPEED = [1, 2.6, 4, 5.5, 8];
+
+export const isTool = (id: number) => id >= PICK_BASE;
+export const toolTier = (id: number) => id - PICK_BASE;
+
+/** Время разрушения блока с учётом инструмента в руке */
+export function breakTime(hardness: number, minPick: number, tier: number): number {
+  if (minPick > 0 && tier < minPick) return hardness * 2.2; // голыми руками — медленно
+  const m = PICK_SPEED[tier] || 1;
+  return hardness / m;
+}
+/** Дропнет ли блок при разрушении этим инструментом */
+export function canHarvest(minPick: number, tier: number): boolean {
+  return tier >= minPick;
+}
 
 export interface Recipe {
   name: string;
@@ -38,6 +69,11 @@ export const RECIPES: Recipe[] = [
     pattern: [[STONE_BRICK, GRAVEL, STONE_BRICK], [GRAVEL, GRAVEL, GRAVEL], [STONE_BRICK, GRAVEL, STONE_BRICK]],
     out: { id: OBSIDIAN, n: 1 },
   },
+  // ---------- кирки ----------
+  { name: "Деревянная кирка", kind: "shaped", bench: true, pattern: [[P, P, P], [0, LOG, 0], [0, LOG, 0]], out: { id: PICK_BASE + 1, n: 1 } },
+  { name: "Каменная кирка", kind: "shaped", bench: true, pattern: [[C, C, C], [0, LOG, 0], [0, LOG, 0]], out: { id: PICK_BASE + 2, n: 1 } },
+  { name: "Железная кирка", kind: "shaped", bench: true, pattern: [[IRON_ORE, IRON_ORE, IRON_ORE], [0, LOG, 0], [0, LOG, 0]], out: { id: PICK_BASE + 3, n: 1 } },
+  { name: "Алмазная кирка", kind: "shaped", bench: true, pattern: [[DIAMOND_ORE, DIAMOND_ORE, DIAMOND_ORE], [0, LOG, 0], [0, LOG, 0]], out: { id: PICK_BASE + 4, n: 1 } },
 ];
 
 /** Подбор рецепта под сетку крафта */
@@ -159,6 +195,18 @@ export class Inventory {
 
   /** Положить предметы; возвращает остаток, который не влез */
   give(id: number, n: number): number {
+    // инструменты не стакаются
+    if (isTool(id)) {
+      for (let i = 0; i < 36; i++) {
+        const arr = i < 9 ? this.hotbar : this.main;
+        const j = i < 9 ? i : i - 9;
+        if (!arr[j]) {
+          arr[j] = { id, n: 1, tier: toolTier(id), dur: PICK_MAX_DUR[toolTier(id)] };
+          return 0;
+        }
+      }
+      return 1;
+    }
     let left = n;
     for (let pass = 0; pass < 2 && left > 0; pass++) {
       for (let i = 0; i < 36 && left > 0; i++) {
@@ -190,15 +238,18 @@ export class Inventory {
     if (right) {
       if (cur) {
         if (!slot) {
-          arr[j] = { id: cur.id, n: 1 }; cur.n -= 1;
-          if (cur.n <= 0) this.cursor = null;
-        } else if (slot.id === cur.id && slot.n < STACK_MAX) {
+          if (isTool(cur.id)) { arr[j] = cur; this.cursor = null; }
+          else {
+            arr[j] = { id: cur.id, n: 1 }; cur.n -= 1;
+            if (cur.n <= 0) this.cursor = null;
+          }
+        } else if (slot.id === cur.id && slot.n < STACK_MAX && !isTool(cur.id)) {
           slot.n += 1; cur.n -= 1;
           if (cur.n <= 0) this.cursor = null;
         }
       } else if (slot) {
         const take = Math.ceil(slot.n / 2);
-        this.cursor = { id: slot.id, n: take };
+        this.cursor = { ...slot, n: take };
         slot.n -= take;
         if (slot.n <= 0) arr[j] = null;
       }
@@ -207,7 +258,7 @@ export class Inventory {
         if (slot) { this.cursor = slot; arr[j] = null; }
       } else if (!slot) {
         arr[j] = cur; this.cursor = null;
-      } else if (slot.id === cur.id) {
+      } else if (slot.id === cur.id && !isTool(cur.id)) {
         const t = Math.min(STACK_MAX - slot.n, cur.n);
         slot.n += t; cur.n -= t;
         if (cur.n <= 0) this.cursor = null;
@@ -230,10 +281,28 @@ export class Inventory {
 
   craftTake(out: { id: number; n: number }, size: 2 | 3, recipe: Recipe): boolean {
     const cur = this.cursor;
-    if (cur && (cur.id !== out.id || cur.n + out.n > STACK_MAX)) return false;
-    if (cur) cur.n += out.n;
-    else this.cursor = { id: out.id, n: out.n };
+    if (isTool(out.id)) {
+      if (cur) return false;
+      const tier = toolTier(out.id);
+      this.cursor = { id: out.id, n: 1, tier, dur: PICK_MAX_DUR[tier] };
+    } else {
+      if (cur && (cur.id !== out.id || cur.n + out.n > STACK_MAX || isTool(cur.id))) return false;
+      if (cur) cur.n += out.n;
+      else this.cursor = { id: out.id, n: out.n };
+    }
     this.grid = consumeGrid(this.grid, size, recipe);
     return true;
   }
+}
+
+/** Иконка предмета: блок или инструмент */
+export function itemIcon(id: number): string {
+  if (isTool(id)) return getToolIconDataURL(toolTier(id));
+  return getTileDataURL(BLOCKS[id].tiles[2]);
+}
+
+/** Название предмета */
+export function itemName(id: number): string {
+  if (isTool(id)) return PICK_NAMES[toolTier(id)] ?? "Кирка";
+  return BLOCKS[id]?.name ?? "?";
 }

@@ -5,10 +5,19 @@ import { PauseMenu } from "./PauseMenu";
 import { HelpOverlay } from "./HelpOverlay";
 import { InventoryScreen } from "./InventoryScreen";
 import { BLOCKS, WORLD_TYPES, type WorldConfig } from "../game/blocks";
-import { CREATIVE_DEFAULT } from "../game/inventory";
+import { CREATIVE_DEFAULT, PICK_MAX_DUR, isTool } from "../game/inventory";
+import { encodeBlocks, saveWorld, type RestoreData } from "../game/save";
+
+export interface WorldMeta {
+  id: string;
+  name: string;
+  created: number;
+}
 
 interface Props {
   config: WorldConfig;
+  meta: WorldMeta;
+  restore?: RestoreData;
   onError: (message: string) => void;
   onExit: () => void;
 }
@@ -20,12 +29,12 @@ const EMPTY_HUD: HudData = {
   mode: "creative", health: 20, air: 10, hurtT: 0, dead: false, flying: false, daylight: 1,
 };
 
-export function GameScreen({ config, onError, onExit }: Props) {
+export function GameScreen({ config, meta, restore, onError, onExit }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const engineRef = useRef<GameEngine | null>(null);
   const [hud, setHud] = useState<HudData>(EMPTY_HUD);
   const [snap, setSnap] = useState<InvSnapshot | null>(null);
-  const [selected, setSelected] = useState(0);
+  const [selected, setSelected] = useState(restore?.player.slot ?? 0);
   const [locked, setLocked] = useState(false);
   const [lockError, setLockError] = useState(false);
   const [toast, setToast] = useState<{ name: string; key: number } | null>(null);
@@ -36,6 +45,36 @@ export function GameScreen({ config, onError, onExit }: Props) {
   const invRef = useRef<InvKind>(null);
   invRef.current = inv;
   const deadRef = useRef(false);
+  deadRef.current = !!deathCause;
+  const toastRef = useRef<typeof setToast>(() => {});
+  toastRef.current = setToast;
+
+  /** Сохранить мир в localStorage */
+  const doSave = useCallback(
+    (silent = true) => {
+      const eng = engineRef.current;
+      if (!eng) return;
+      try {
+        const s = eng.collectSave();
+        saveWorld({
+          id: meta.id,
+          name: meta.name,
+          type: config.type,
+          mode: config.mode,
+          seed: config.seed,
+          created: meta.created,
+          updated: Date.now(),
+          blocks: encodeBlocks(s.blocks),
+          player: s.player,
+          inv: s.inv,
+        });
+        if (!silent) toastRef.current({ name: "Мир сохранён", key: Date.now() });
+      } catch {
+        toastRef.current({ name: "Не удалось сохранить мир", key: Date.now() });
+      }
+    },
+    [meta, config],
+  );
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -49,7 +88,6 @@ export function GameScreen({ config, onError, onExit }: Props) {
           onLock: setLocked,
           onSlot: (i) => {
             setSelected(i);
-            setToast({ name: "Слот " + (i + 1), key: Date.now() });
           },
           onDeath: (cause) => setDeathCause(cause),
           onPauseRequest: () => {
@@ -60,12 +98,14 @@ export function GameScreen({ config, onError, onExit }: Props) {
             engineRef.current?.setCraftSize(3);
             setInv("bench");
           },
+          onToast: (s) => setToast({ name: s, key: Date.now() }),
         },
         config,
+        restore,
       );
     } catch (err) {
       onError(
-        `Не удалось инициализировать WebGL. ${err instanceof Error ? err.message : String(err)}`,
+        `Не удалось запустить игру. ${err instanceof Error ? err.message : String(err)}`,
       );
       return;
     }
@@ -88,42 +128,60 @@ export function GameScreen({ config, onError, onExit }: Props) {
         }
       }
     };
+    const onUnload = () => doSave(true);
     document.addEventListener("pointerlockerror", onLockErr);
     document.addEventListener("keydown", onKey);
+    window.addEventListener("beforeunload", onUnload);
     return () => {
       document.removeEventListener("pointerlockerror", onLockErr);
       document.removeEventListener("keydown", onKey);
+      window.removeEventListener("beforeunload", onUnload);
+      doSave(true);
       engine?.dispose();
       engineRef.current = null;
     };
-  }, [config, onError]);
+  }, [config, restore, onError, doSave]);
 
-  // пауза движка: меню или открытый инвентарь
+  // автосохранение каждые 25 секунд + при паузе/инвентаре
   useEffect(() => {
-    engineRef.current?.setPaused(paused || inv !== null);
-  }, [paused, inv]);
+    const t = setInterval(() => doSave(true), 25000);
+    return () => clearInterval(t);
+  }, [doSave]);
+  useEffect(() => {
+    if (paused || inv !== null) doSave(true);
+  }, [paused, inv, doSave]);
 
   const resume = useCallback(() => {
     setDeathCause(null);
     setPaused(false);
   }, []);
 
+  const exitSave = useCallback(() => {
+    doSave(true);
+    onExit();
+  }, [doSave, onExit]);
+
   const hotbar: HotbarCell[] = useMemo(() => {
     if (snap) {
       return snap.mode === "creative"
         ? snap.hotbarIds.map((id) => ({ id, count: null }))
-        : snap.hotbar.map((s) => ({ id: s?.id ?? 0, count: s?.n ?? null }));
+        : snap.hotbar.map((s) => {
+            if (!s) return { id: 0, count: null };
+            if (isTool(s.id)) {
+              const max = PICK_MAX_DUR[s.tier ?? 1];
+              return { id: s.id, count: null, dur: s.dur, maxDur: max };
+            }
+            return { id: s.id, count: s.n };
+          });
     }
     return config.mode === "creative"
       ? CREATIVE_DEFAULT.map((id) => ({ id, count: null }))
       : Array.from({ length: 9 }, () => ({ id: 0, count: null }));
   }, [snap, config.mode]);
 
-  deadRef.current = !!deathCause;
-
   const selIdx = snap?.selected ?? selected;
   const typeName = WORLD_TYPES.find((w) => w.id === config.type)?.name ?? config.type;
-  const worldLabel = `${typeName} · ${config.mode === "creative" ? "Креатив" : "Выживание"} · сид ${String(config.seed)}`;
+  const worldLabel = `${meta.name} · ${typeName} · ${config.mode === "creative" ? "Креатив" : "Выживание"}`;
 
   return (
     <div className="fixed inset-0 bg-black">
@@ -135,20 +193,22 @@ export function GameScreen({ config, onError, onExit }: Props) {
       {/* подсказка, пока мышь не захвачена */}
       {!locked && !paused && !deathCause && !inv && (
         <div className="fixed top-16 inset-x-0 z-30 flex justify-center pointer-events-none px-4">
-          <div className="mc-panel px-5 py-3 text-center max-w-[560px] fade-up">
+          <div className="mc-panel px-5 py-3 text-center max-w-[600px] fade-up">
             <div className="font-display text-[9px] md:text-[10px] text-amber-300 mc-shadow mb-2 tracking-wide">
               {lockError ? "ЗАХВАТ МЫШИ НЕДОСТУПЕН В ЭТОМ ОКНЕ" : "МЫШЬ ПОКА НЕ ЗАХВАЧЕНА"}
             </div>
             {lockError ? (
               <p className="font-body text-[14px] text-white/90 leading-relaxed">
                 Зажмите <span className="text-amber-300 font-bold">ЛКМ</span> и ведите — обзор.
-                Короткий клик — сломать блок, <span className="text-amber-300 font-bold">ПКМ</span> — поставить.
+                Удерживайте ЛКМ неподвижно — копать. <span className="text-amber-300 font-bold">ПКМ</span> — поставить.
                 Движение — <span className="text-amber-300 font-bold">WASD</span>, инвентарь — <span className="text-amber-300 font-bold">E</span>.
               </p>
             ) : (
               <p className="font-body text-[14px] text-white/90 leading-relaxed">
                 Кликните по миру, чтобы захватить курсор.{" "}
-                <span className="text-white/55 text-[12px]">E — инвентарь · Esc — пауза · ПКМ по верстаку — крафт 3×3.</span>
+                <span className="text-white/55 text-[12px]">
+                  Удерживайте ЛКМ — копать · E — инвентарь · Esc — пауза · M — музыка · мир сохраняется сам.
+                </span>
               </p>
             )}
           </div>
@@ -189,7 +249,7 @@ export function GameScreen({ config, onError, onExit }: Props) {
             >
               Возродиться
             </button>
-            <button className="mc-btn" onClick={onExit}>
+            <button className="mc-btn" onClick={exitSave}>
               Выйти в главное меню
             </button>
           </div>
@@ -202,7 +262,7 @@ export function GameScreen({ config, onError, onExit }: Props) {
           worldLabel={worldLabel}
           onResume={resume}
           onHelp={() => setHelpOpen(true)}
-          onTitle={onExit}
+          onTitle={exitSave}
         />
       )}
 
