@@ -1,7 +1,7 @@
 import { createNoise2D } from "simplex-noise";
 import {
-  AIR, BEDROCK, COAL, DIRT, GRASS, LEAVES, LOG, SAND, SNOW, STONE, WATER,
-  BLOCKS, type WorldType,
+  AIR, BEDROCK, BLOCKS, COAL, DIRT, GRASS, LEAVES, LOG, SAND, SNOW, STONE, WATER,
+  type WorldType,
 } from "./blocks";
 
 export const CHUNK = 16;
@@ -18,14 +18,42 @@ function mulberry32(seed: number) {
   };
 }
 
+function hashSeed(s: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
+const smooth = (a: number, b: number, x: number) => {
+  const t = Math.max(0, Math.min(1, (x - a) / (b - a)));
+  return t * t * (3 - 2 * t);
+};
+
+interface Preset {
+  base: number;
+  amp: number;
+  tree: number;
+  snow: number; // высота, выше которой снег (999 = нет снега)
+}
+
+const PRESETS: Record<WorldType, Preset> = {
+  classic: { base: 17.5, amp: 10.5, tree: 0.013, snow: 999 },
+  islands: { base: 18, amp: 9, tree: 0.012, snow: 999 },
+  mountains: { base: 22, amp: 17, tree: 0.008, snow: 30 },
+  plains: { base: 18, amp: 4.2, tree: 0.048, snow: 999 },
+};
+
 export class World {
   sx: number;
   sy: number;
   sz: number;
   data: Uint8Array;
   private heights: Int16Array;
-  /** Небесная карта: skyH[i] = первый (снизу) y, открытый небу. Нужно для освещения */
-  skyH: Int16Array;
+  /** Для каждой колонки: y, с которого начинается «открытое небо» (для освещения) */
+  skyH: Uint16Array;
 
   constructor(sx: number, sy: number, sz: number) {
     this.sx = sx;
@@ -33,7 +61,7 @@ export class World {
     this.sz = sz;
     this.data = new Uint8Array(sx * sy * sz);
     this.heights = new Int16Array(sx * sz);
-    this.skyH = new Int16Array(sx * sz);
+    this.skyH = new Uint16Array(sx * sz);
   }
 
   idx(x: number, y: number, z: number) {
@@ -52,7 +80,24 @@ export class World {
   set(x: number, y: number, z: number, id: number) {
     if (!this.inBounds(x, y, z)) return;
     this.data[this.idx(x, y, z)] = id;
-    this.recomputeColumn(x, z);
+  }
+
+  /** Пересчёт столба света после изменения блока */
+  recomputeColumn(x: number, z: number) {
+    if (x < 0 || z < 0 || x >= this.sx || z >= this.sz) return;
+    let h = 0;
+    for (let y = this.sy - 1; y >= 0; y--) {
+      const id = this.data[this.idx(x, y, z)];
+      const def = BLOCKS[id];
+      if (def && (def.opaque || def.cutout)) { h = y + 1; break; }
+    }
+    this.skyH[x + z * this.sx] = h;
+  }
+
+  /** Высота начала неба для колонки (за краем мира — открытое небо) */
+  skyAt(x: number, z: number): number {
+    if (x < 0 || z < 0 || x >= this.sx || z >= this.sz) return 0;
+    return this.skyH[x + z * this.sx];
   }
 
   /** Высота верхнего твёрдого блока в колонке (для спавна) */
@@ -64,88 +109,57 @@ export class World {
     return 0;
   }
 
-  /** Освещённость неба для грани, обращённой в клетку (x,y,z): 1 на свету, ~0.08 в глубине */
-  skyLight(x: number, y: number, z: number): number {
-    let col: number;
-    if (x < 0 || z < 0 || x >= this.sx || z >= this.sz) return 1; // за краем мира — всегда свет
-    col = this.skyH[x + z * this.sx];
-    const depth = col - y; // насколько клетка ниже поверхности
-    if (depth <= 0) return 1;
-    return Math.max(0.08, 1 - depth * 0.17);
-  }
-
-  private recomputeColumn(x: number, z: number) {
-    let top = -1;
-    for (let y = this.sy - 1; y >= 0; y--) {
-      const id = this.data[this.idx(x, y, z)];
-      if (id !== AIR && BLOCKS[id]?.opaque) {
-        top = y;
-        break;
-      }
-    }
-    this.skyH[x + z * this.sx] = top + 1;
-  }
-
-  private recomputeSky() {
-    for (let x = 0; x < this.sx; x++) for (let z = 0; z < this.sz; z++) this.recomputeColumn(x, z);
-  }
-
-  generate(seed: number, type: WorldType) {
+  generate(type: WorldType, seedInput: number | string) {
+    const seed =
+      typeof seedInput === "string"
+        ? seedInput.trim()
+          ? hashSeed(seedInput)
+          : Math.floor(Math.random() * 1e9)
+        : seedInput >>> 0;
     const rnd = mulberry32(seed);
     const n1 = createNoise2D(rnd);
     const n2 = createNoise2D(rnd);
     const n3 = createNoise2D(rnd);
-
-    const heightAt = (x: number, z: number): number => {
-      let h: number;
-      switch (type) {
-        case "plains": {
-          const e = n1(x * 0.02, z * 0.02) + n2(x * 0.07 + 37, z * 0.07 + 37) * 0.3;
-          h = 17.5 + e * 2.4;
-          break;
-        }
-        case "islands": {
-          const v = n1(x * 0.042, z * 0.042) * 0.62 + n2(x * 0.013, z * 0.013) * 0.38;
-          h = SEA_LEVEL - 10 + (v + 1) * 13.5 + n3(x * 0.11, z * 0.11) * 1.2;
-          break;
-        }
-        case "mountains": {
-          const ridge = Math.pow(1 - Math.abs(n2(x * 0.028, z * 0.028)), 2.1);
-          h = 7 + n1(x * 0.02, z * 0.02) * 5.5 + ridge * 27 + n3(x * 0.09, z * 0.09) * 2;
-          break;
-        }
-        default: {
-          const e =
-            n1(x * 0.018, z * 0.018) +
-            n2(x * 0.055 + 37, z * 0.055 + 37) * 0.45 +
-            n3(x * 0.12 + 91, z * 0.12 + 91) * 0.16;
-          h = 16.5 + e * 10.5;
-        }
-      }
-      return Math.max(2, Math.min(this.sy - 11, Math.round(h)));
-    };
+    const P = PRESETS[type];
 
     for (let x = 0; x < this.sx; x++) {
       for (let z = 0; z < this.sz; z++) {
-        const h = heightAt(x, z);
-        this.heights[x + z * this.sx] = h;
-        const beach = h <= SEA_LEVEL + 1;
-        const snowy = type === "mountains" && h >= 33;
+        const e =
+          n1(x * 0.018, z * 0.018) +
+          n2(x * 0.055 + 37, z * 0.055 + 37) * 0.45 +
+          n3(x * 0.12 + 91, z * 0.12 + 91) * 0.16;
+
+        let h = P.base + e * P.amp;
+
+        if (type === "islands") {
+          const dx = x / this.sx - 0.5;
+          const dz = z / this.sz - 0.5;
+          const d = Math.sqrt(dx * dx + dz * dz) * 2;
+          const land = 1 - smooth(0.42, 0.98, d);
+          const base = SEA_LEVEL - 7;
+          h = base + (h - base) * land;
+        }
+
+        let hi = Math.round(h);
+        hi = Math.max(3, Math.min(this.sy - 13, hi));
+        this.heights[x + z * this.sx] = hi;
 
         this.set(x, 0, z, BEDROCK);
-        for (let y = 1; y <= h; y++) {
+        for (let y = 1; y <= hi; y++) {
           let id: number;
-          if (y === h) id = snowy ? SNOW : beach ? SAND : GRASS;
-          else if (y >= h - 2) id = snowy ? (y >= h - 1 ? SNOW : STONE) : beach ? SAND : DIRT;
+          const beach = hi <= SEA_LEVEL + 1;
+          const snowy = hi > P.snow;
+          if (y === hi) id = snowy ? SNOW : beach ? SAND : GRASS;
+          else if (y >= hi - 2) id = beach ? SAND : DIRT;
           else id = STONE;
-          this.data[this.idx(x, y, z)] = id;
+          this.set(x, y, z, id);
         }
-        for (let y = h + 1; y <= SEA_LEVEL; y++) this.data[this.idx(x, y, z)] = WATER;
+        for (let y = hi + 1; y <= SEA_LEVEL; y++) this.set(x, y, z, WATER);
       }
     }
 
     // угольные жилы
-    const veins = Math.floor((this.sx * this.sz) / 52);
+    const veins = Math.floor((this.sx * this.sz) / 55);
     for (let v = 0; v < veins; v++) {
       const x = 1 + Math.floor(rnd() * (this.sx - 2));
       const z = 1 + Math.floor(rnd() * (this.sz - 2));
@@ -156,50 +170,26 @@ export class World {
         const bx = x + Math.floor(rnd() * 2) - (rnd() < 0.5 ? 1 : 0);
         const by = y + Math.floor(rnd() * 2) - (rnd() < 0.5 ? 1 : 0);
         const bz = z + Math.floor(rnd() * 2) - (rnd() < 0.5 ? 1 : 0);
-        if (this.inBounds(bx, by, bz) && this.data[this.idx(bx, by, bz)] === STONE)
-          this.data[this.idx(bx, by, bz)] = COAL;
-      }
-    }
-
-    // пещеры (простые «червоточины» в камне) — чтобы было куда спускаться в темноту
-    const caves = Math.floor((this.sx * this.sz) / 160);
-    for (let c = 0; c < caves; c++) {
-      let cx = 4 + rnd() * (this.sx - 8);
-      let cz = 4 + rnd() * (this.sz - 8);
-      let cy = 3 + rnd() * 9;
-      let yaw = rnd() * Math.PI * 2;
-      const len = 24 + Math.floor(rnd() * 40);
-      for (let i = 0; i < len; i++) {
-        yaw += (rnd() - 0.5) * 0.7;
-        cx += Math.cos(yaw) * 1.1;
-        cz += Math.sin(yaw) * 1.1;
-        cy += (rnd() - 0.5) * 0.8;
-        const r = 1 + Math.floor(rnd() * 2);
-        for (let dx = -r; dx <= r; dx++)
-          for (let dy = -r; dy <= r; dy++)
-            for (let dz = -r; dz <= r; dz++) {
-              if (dx * dx + dy * dy + dz * dz > r * r + 0.5) continue;
-              const bx = Math.round(cx + dx), by = Math.round(cy + dy), bz = Math.round(cz + dz);
-              if (by < 2) continue;
-              if (!this.inBounds(bx, by, bz)) continue;
-              const id = this.data[this.idx(bx, by, bz)];
-              if (id === STONE || id === COAL) this.data[this.idx(bx, by, bz)] = AIR;
-            }
+        if (this.get(bx, by, bz) === STONE) this.set(bx, by, bz, COAL);
       }
     }
 
     // деревья
-    const treeDensity = type === "plains" ? 0.02 : type === "mountains" ? 0.008 : type === "islands" ? 0.012 : 0.013;
     for (let x = 2; x < this.sx - 2; x++) {
       for (let z = 2; z < this.sz - 2; z++) {
         const h = this.heights[x + z * this.sx];
         if (this.get(x, h, z) !== GRASS) continue;
-        if (rnd() >= treeDensity) continue;
+        if (rnd() >= P.tree) continue;
         this.plantTree(x, h, z, rnd);
       }
     }
 
-    this.recomputeSky();
+    // карта неба для освещения
+    for (let x = 0; x < this.sx; x++) {
+      for (let z = 0; z < this.sz; z++) {
+        this.recomputeColumn(x, z);
+      }
+    }
   }
 
   private plantTree(x: number, groundY: number, z: number, rnd: () => number) {
@@ -211,10 +201,10 @@ export class World {
         for (let dz = -r; dz <= r; dz++) {
           if (r === 2 && Math.abs(dx) === 2 && Math.abs(dz) === 2 && rnd() < 0.6) continue;
           if (y === topY + 1 && Math.abs(dx) + Math.abs(dz) > 1) continue;
-          if (this.get(x + dx, y, z + dz) === AIR) this.data[this.idx(x + dx, y, z + dz)] = LEAVES;
+          if (this.get(x + dx, y, z + dz) === AIR) this.set(x + dx, y, z + dz, LEAVES);
         }
       }
     }
-    for (let y = groundY + 1; y <= topY; y++) this.data[this.idx(x, y, z)] = LOG;
+    for (let y = groundY + 1; y <= topY; y++) this.set(x, y, z, LOG);
   }
 }

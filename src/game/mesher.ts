@@ -70,8 +70,59 @@ const FACES: Face[] = [
   },
 ];
 
-// Классическое плоское затенение граней
+// Классическое плоское затенение ориентации граней
 const SHADE = [0.62, 0.62, 0.5, 1.0, 0.8, 0.8];
+
+// Соседи вершин для AO (в плоскости грани), по граням
+const AO_CORNERS: number[][][] = [
+  [[-1, 0, 0], [0, 0, -1], [-1, 0, -1]],
+  [[1, 0, 0], [0, 0, -1], [1, 0, -1]],
+  [[-1, 0, 0], [1, 0, 0], [0, 0, -1]],
+  [[-1, 0, 0], [1, 0, 0], [0, 0, 1]],
+  [[0, -1, 0], [0, 0, -1], [0, -1, -1]],
+  [[0, -1, 0], [0, 0, 1], [0, -1, 1]],
+];
+// Слой, в котором лежит плоскость грани (для AO)
+const AO_LAYER: number[][] = [
+  [0, 1, 0],
+  [0, -1, 0],
+  [0, 0, 1],
+  [0, 0, -1],
+  [1, 0, 0],
+  [-1, 0, 0],
+];
+
+/**
+ * Динамическое освещение: свет грани зависит от того,
+ * насколько глубоко соседняя ячейка находится под «открытым небом» своей колонки.
+ * Под землёй — темно; выкопал пещеру — стало светлее.
+ */
+function faceShade(world: World, x: number, y: number, z: number, f: number): number {
+  const dir = FACES[f].dir;
+  const nx = x + dir[0];
+  const ny = y + dir[1];
+  const nz = z + dir[2];
+
+  let light: number;
+  if (ny < 0) {
+    light = 0.07;
+  } else {
+    const sh = world.skyAt(nx, nz);
+    const depth = sh - 1 - ny;
+    light = depth <= 0 ? 1 : Math.max(0.05, Math.pow(0.78, depth));
+    if (dir[1] === -1) light *= 0.6; // пол пещеры чуть темнее стен
+  }
+
+  let ao = 1;
+  const layer = AO_LAYER[f];
+  for (const c of AO_CORNERS[f]) {
+    const id = world.get(x + layer[0] + c[0], y + layer[1] + c[1], z + layer[2] + c[2]);
+    const def = BLOCKS[id];
+    if (def && (def.solid || def.cutout)) ao -= 0.055;
+  }
+
+  return SHADE[f] * light * ao;
+}
 
 class Builder {
   positions: number[] = [];
@@ -134,7 +185,7 @@ export function buildChunkMeshes(world: World, cx: number, cz: number): ChunkMes
           const nx = x + face.dir[0];
           const ny = y + face.dir[1];
           const nz = z + face.dir[2];
-          // ниже мира — «твёрдо», выше — воздух, за боковыми краями — воздух
+          // ниже мира — «твёрдо», выше/сбоку за краем — воздух
           let nid: number;
           if (ny < 0) nid = -1;
           else nid = world.get(nx, ny, nz);
@@ -150,7 +201,7 @@ export function buildChunkMeshes(world: World, cx: number, cz: number): ChunkMes
           if (!visible) continue;
 
           const tile = face.dir[1] === 1 ? def.tiles[0] : face.dir[1] === -1 ? def.tiles[1] : def.tiles[2];
-          const shade = SHADE[f] * (def.transparent ? 0.92 : 1);
+          const shade = faceShade(world, x, y, z, f) * (def.transparent ? 0.94 : 1);
           const builder = def.transparent ? trans : def.cutout ? cutout : solid;
           builder.addFace(x, y, z, face, tile, shade);
         }

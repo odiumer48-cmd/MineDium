@@ -94,6 +94,25 @@ export class GameAudio {
     this.noiseBurst(900, 1.5, 0.05, 0.1);
   }
 
+  splash() {
+    this.noiseBurst(820 + Math.random() * 200, 0.7, 0.28, 0.34);
+    this.blip(340, 130, 0.22, 0.1, "sine");
+  }
+
+  hurt() {
+    this.blip(210, 96, 0.16, 0.2, "sawtooth");
+    this.noiseBurst(420, 1.2, 0.1, 0.16);
+  }
+
+  death() {
+    this.blip(300, 150, 0.3, 0.2, "sawtooth");
+    setTimeout(() => this.blip(200, 90, 0.4, 0.18, "sawtooth"), 160);
+  }
+
+  bubble() {
+    this.blip(640 + Math.random() * 240, 980, 0.07, 0.07, "sine");
+  }
+
   step() {
     this.noiseBurst(300 + Math.random() * 120, 1.4, 0.045, 0.05);
   }

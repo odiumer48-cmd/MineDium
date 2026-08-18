@@ -57,7 +57,8 @@ export type WorldType = "classic" | "islands" | "mountains" | "plains";
 export interface WorldConfig {
   type: WorldType;
   mode: GameMode;
-  seed: number;
+  /** число или текст — текст хэшируется в зерно */
+  seed: number | string;
 }
 
 export const WORLD_TYPES: { id: WorldType; name: string; desc: string }[] = [
