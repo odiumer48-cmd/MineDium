@@ -8,7 +8,9 @@ const SPLASHES = [
   "Копай глубже!",
   "Криперов нет. Пока.",
   "Бесконечные миры*!",
-  "*ну, 80×80",
+  "*ну, 384×384",
+  "Теперь с мобами!",
+  "Биомы и пещеры!",
   "Notch бы одобрил",
   "Веб-GL внутри!",
   "Осторожно: затягивает",
@@ -18,7 +20,6 @@ const SPLASHES = [
 
 interface Props {
   onPlay: () => void;
-  onWorlds: () => void;
   onHelp: () => void;
 }
 
@@ -73,7 +74,7 @@ export function TitleScreen({ onPlay, onHelp }: Props) {
         </div>
 
         <p className="mt-4 text-white/70 text-[15px] md:text-lg mc-shadow fade-up fade-up-1 text-center px-4">
-          Реконструкция самой первой версии — холмы, озёра, деревья и уголь ждут кирки
+          Пять биомов, пещеры, мобы и крафт — на карте 24×24 чанка
         </p>
 
         {/* кнопки */}

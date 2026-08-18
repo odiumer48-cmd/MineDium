@@ -68,6 +68,7 @@ export function GameScreen({ config, meta, restore, onError, onExit }: Props) {
           blocks: encodeBlocks(s.blocks),
           player: s.player,
           inv: s.inv,
+          sizes: s.sizes,
         });
         if (!silent) toastRef.current({ name: "Мир сохранён", key: Date.now() });
       } catch {
@@ -197,12 +198,13 @@ export function GameScreen({ config, meta, restore, onError, onExit }: Props) {
         <div className="fixed top-16 inset-x-0 z-30 flex justify-center pointer-events-none px-4">
           <div className="mc-panel px-5 py-3 text-center max-w-[600px] fade-up">
             <div className="font-display text-[9px] md:text-[10px] text-amber-300 mc-shadow mb-2 tracking-wide">
-              {lockError ? "ЗАХВАТ МЫШИ НЕДОСТУПЕН В ЭТОМ ОКНЕ" : "МЫШЬ ПОКА НЕ ЗАХВАЧЕНА"}
+              {lockError ? "ЗАХВАТ МЫШИ НЕДОСТУПЕН — РАБОТАЕТ ОБЗОР МЫШЬЮ" : "МЫШЬ ПОКА НЕ ЗАХВАЧЕНА"}
             </div>
             {lockError ? (
               <p className="font-body text-[14px] text-white/90 leading-relaxed">
-                Зажмите <span className="text-amber-300 font-bold">ЛКМ</span> и ведите — обзор.
-                Удерживайте ЛКМ неподвижно — копать. <span className="text-amber-300 font-bold">ПКМ</span> — поставить.
+                Ведите мышь — обзор (кнопки зажимать не нужно).
+                <span className="text-amber-300 font-bold"> ЛКМ</span> — копать/ломать,{" "}
+                <span className="text-amber-300 font-bold">ПКМ</span> — поставить/есть.
                 Движение — <span className="text-amber-300 font-bold">WASD</span>, инвентарь — <span className="text-amber-300 font-bold">E</span>.
               </p>
             ) : (

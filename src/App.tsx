@@ -93,7 +93,8 @@ export default function App() {
     requestAnimationFrame(() => {
       try {
         const blocks = decodeBlocks(rec.blocks);
-        setRestore({ blocks, player: rec.player, inv: rec.inv });
+        const size: [number, number, number] = rec.sizes ?? [80, 48, 80];
+        setRestore({ blocks, player: rec.player, inv: rec.inv, size });
         setDecoding(false);
       } catch {
         setGameError("Сохранение повреждено и не может быть прочитано.");
@@ -114,8 +115,7 @@ export default function App() {
     <div className="fixed inset-0 bg-black">
       {screen === "title" && (
         <TitleScreen
-          onPlay={() => setScreen("create")}
-          onWorlds={() => setScreen("worlds")}
+          onPlay={() => setScreen("worlds")}
           onHelp={() => setShowHelp(true)}
         />
       )}

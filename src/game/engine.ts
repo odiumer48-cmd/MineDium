@@ -104,7 +104,7 @@ const DEATH_CAUSES: Record<string, string> = {
   starve: "Вы умерли от голода",
 };
 
-export const CAM_MODE_NAMES = ["От первого лица", "От третьего (спереди)", "От третьего (сзади)"];
+export const CAM_MODE_NAMES = ["От первого лица", "От третьего (спереди)", "От третьего (сзади)", "Зум"];
 
 const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
 
@@ -236,7 +236,7 @@ export class GameEngine {
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.renderer.setSize(window.innerWidth, window.innerHeight);
 
-    this.camera = new THREE.PerspectiveCamera(74, window.innerWidth / window.innerHeight, 0.08, 400);
+    this.camera = new THREE.PerspectiveCamera(74, window.innerWidth / window.innerHeight, 0.08, 520);
     this.camera.rotation.order = "YXZ";
     this.scene.add(this.camera);
     this.scene.background = new THREE.Color(SKY);
@@ -251,8 +251,9 @@ export class GameEngine {
     this.matCutout = new THREE.MeshBasicMaterial({ map: this.atlasTex, vertexColors: true, alphaTest: 0.5 });
     this.matTrans = new THREE.MeshBasicMaterial({ map: this.atlasTex, vertexColors: true, transparent: true, depthWrite: false, side: THREE.DoubleSide });
 
-    // мир: загрузка сохранения или генерация
-    this.world = new World(80, 48, 80);
+    // мир: загрузка сохранения (его размер) или генерация нового (24×24 чанка)
+    const ws = restore?.size ?? [384, 48, 384];
+    this.world = new World(ws[0], ws[1], ws[2]);
     if (restore) {
       this.world.loadFrom(restore.blocks);
       const p = restore.player;
@@ -401,7 +402,7 @@ export class GameEngine {
     for (let i = 0; i < starCount; i++) {
       const a = Math.random() * Math.PI * 2;
       const e = Math.random() * Math.PI * 0.48 + 0.06;
-      const R = 175;
+      const R = 240;
       sp[i * 3] = cx + Math.cos(a) * Math.cos(e) * R;
       sp[i * 3 + 1] = 10 + Math.sin(e) * R;
       sp[i * 3 + 2] = cz + Math.sin(a) * Math.cos(e) * R;
@@ -435,7 +436,7 @@ export class GameEngine {
     this.cloudTex.repeat.set(6, 6);
     this.cloudTex.colorSpace = THREE.SRGBColorSpace;
     this.clouds = new THREE.Mesh(
-      new THREE.PlaneGeometry(380, 380),
+      new THREE.PlaneGeometry(620, 620),
       new THREE.MeshBasicMaterial({ map: this.cloudTex, transparent: true, opacity: 0.78, depthWrite: false, side: THREE.DoubleSide, fog: false }),
     );
     this.clouds.rotation.x = -Math.PI / 2;
@@ -736,32 +737,18 @@ export class GameEngine {
   };
 
   private onMouseMove = (e: MouseEvent) => {
-    if (this.paused) return;
-    if (this.locked) {
-      this.yaw -= e.movementX * 0.0023;
-      this.pitch = Math.max(-1.55, Math.min(1.55, this.pitch - e.movementY * 0.0023));
-      return;
-    }
-    if (this.drag.active) {
-      this.drag.moved += Math.abs(e.movementX) + Math.abs(e.movementY);
-      this.yaw -= e.movementX * 0.0045;
-      this.pitch = Math.max(-1.55, Math.min(1.55, this.pitch - e.movementY * 0.0045));
-    }
+    if (this.paused || this.dead) return;
+    // обзор — просто движением мыши: работает и с захватом курсора, и без него
+    const sens = this.locked ? 0.0023 : 0.003;
+    this.yaw -= e.movementX * sens;
+    this.pitch = Math.max(-1.55, Math.min(1.55, this.pitch - e.movementY * sens));
   };
 
   private onMouseDown = (e: MouseEvent) => {
     if (this.paused || this.dead) return;
     if (e.button === 0) {
-      if (!this.locked) {
-        this.drag.active = true;
-        this.drag.moved = 0;
-      }
-      if (this.config.mode === "creative") {
-        // в креативе блок ломается мгновенно по клику
-        if (this.locked || this.drag.moved < 8) this.breakInstant();
-      } else {
-        this.lmbHeld = true; // выживание: копать удержанием
-      }
+      if (this.config.mode === "creative") this.breakInstant();
+      else this.lmbHeld = true; // выживание: копать удержанием
       return;
     }
     if (e.button === 2) {
@@ -779,12 +766,6 @@ export class GameEngine {
     if (e.button !== 0) return;
     this.lmbHeld = false;
     this.setMining(null);
-    if (!this.locked && this.drag.active) {
-      this.drag.active = false;
-      if (this.drag.moved < 8 && !this.paused && !this.dead && this.config.mode === "creative") {
-        this.breakInstant();
-      }
-    }
   };
 
   private onWheel = (e: WheelEvent) => {
@@ -807,7 +788,7 @@ export class GameEngine {
       this.vel.y = 0;
     }
     if (e.code === "KeyT" && !e.repeat) {
-      this.camMode = (this.camMode + 1) % 3;
+      this.camMode = (this.camMode + 1) % CAM_MODE_NAMES.length;
       this.cb.onToast?.(`Камера: ${CAM_MODE_NAMES[this.camMode]}`);
     }
     if (e.code === "KeyC") this.zoomHeld = true;
@@ -951,9 +932,7 @@ export class GameEngine {
       }
     }
 
-    const active =
-      this.lmbHeld && !this.paused && !this.dead &&
-      !(this.drag.active && this.drag.moved > 8);
+    const active = this.lmbHeld && !this.paused && !this.dead;
     if (!active || this.config.mode === "creative") {
       if (this.mining) this.setMining(null);
       return;
@@ -1412,12 +1391,14 @@ export class GameEngine {
       const surface = topW >= 0 ? topW + 0.9 : -999;
       const depth = surface - this.pos.y;
       const headId2 = this.world.get(fx, Math.floor(this.pos.y + 1.5), fz);
+      const shift = k.has("ShiftLeft") || k.has("ShiftRight");
       let targetY: number;
-      if (space) targetY = headId2 === WATER ? 3.6 : 6.4;
-      else if (depth > 1.15) targetY = -1.7;
-      else targetY = 2.3;
-      this.vel.y += (targetY - this.vel.y) * Math.min(1, (space && headId2 !== WATER ? 14 : 5.5) * dt);
-      this.vel.y = Math.max(-3.4, Math.min(this.vel.y, 6.6));
+      if (shift) targetY = -4.6; // Shift — нырнуть
+      else if (space) targetY = headId2 === WATER ? 3.6 : 6.4;
+      else if (depth > 1.4) targetY = -1.2;
+      else targetY = 1.6;
+      this.vel.y += (targetY - this.vel.y) * Math.min(1, (shift ? 10 : space && headId2 !== WATER ? 14 : 5.5) * dt);
+      this.vel.y = Math.max(-4.2, Math.min(this.vel.y, 6.6));
     } else {
       const speed = sprint ? 6.3 : 4.35;
       if (wlen > 0.01) {
@@ -1641,7 +1622,7 @@ export class GameEngine {
     // камера (режимы + плавный зум)
     this.recoilT = Math.max(0, this.recoilT - dt * 5);
     this.landDip = Math.max(0, this.landDip - dt * 3.2);
-    const targetFov = this.zoomHeld ? 26 : 74;
+    const targetFov = this.zoomHeld || this.camMode === 3 ? 26 : 74;
     if (Math.abs(this.camera.fov - targetFov) > 0.05) {
       this.camera.fov += (targetFov - this.camera.fov) * Math.min(1, 11 * dt);
       this.camera.updateProjectionMatrix();
@@ -1656,7 +1637,8 @@ export class GameEngine {
     const dy = Math.sin(pitchR);
     const dz = -Math.cos(this.yaw) * cp;
 
-    if (this.camMode === 0) {
+    if (this.camMode === 0 || this.camMode === 3) {
+      // от первого лица (3 — то же, но с зумом)
       this.camera.position.set(eyeX, eyeY, eyeZ);
       this.camera.rotation.set(pitchR, this.yaw, 0);
       this.playerModel.visible = false;
@@ -1719,7 +1701,7 @@ export class GameEngine {
       fog.color.setHex(WATER_FOG); fog.near = 2; fog.far = 26;
       (this.scene.background as THREE.Color).setHex(WATER_FOG);
     } else {
-      fog.color.copy(this.skyCol); fog.near = 40; fog.far = 128;
+      fog.color.copy(this.skyCol); fog.near = 60; fog.far = 200;
       (this.scene.background as THREE.Color).copy(this.skyCol);
     }
 
@@ -1741,9 +1723,10 @@ export class GameEngine {
   };
 
   /** Снимок мира и игрока для сохранения */
-  collectSave(): { blocks: Uint8Array; player: PlayerSave; inv: InvSave } {
+  collectSave(): { blocks: Uint8Array; player: PlayerSave; inv: InvSave; sizes: [number, number, number] } {
     return {
       blocks: this.world.data,
+      sizes: [this.world.sx, this.world.sy, this.world.sz],
       player: {
         x: this.pos.x, y: this.pos.y, z: this.pos.z,
         yaw: this.yaw, pitch: this.pitch,

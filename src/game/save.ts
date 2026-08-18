@@ -32,12 +32,16 @@ export interface WorldRecord {
   blocks: string;
   player: PlayerSave;
   inv: InvSave;
+  /** размеры мира (отсутствует у старых сохранений 80×48×80) */
+  sizes?: [number, number, number];
 }
 
 export interface RestoreData {
   blocks: Uint8Array;
   player: PlayerSave;
   inv: InvSave;
+  /** размеры мира [x, y, z]; в новых мирах 384×48×384 */
+  size: [number, number, number];
 }
 
 const KEY = "mc_classic_worlds_v1";

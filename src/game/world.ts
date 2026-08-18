@@ -198,7 +198,7 @@ export class World {
         }
 
         let hi = Math.round(h);
-        hi = Math.max(3, Math.min(this.sy - 13, hi));
+        hi = Math.max(3, Math.min(this.sy - 10, hi));
         const zi = x + z * this.sx;
         this.heights[zi] = hi;
 

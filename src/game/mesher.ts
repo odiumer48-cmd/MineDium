@@ -73,7 +73,7 @@ const FACES: Face[] = [
 // Классическое плоское затенение граней
 const SHADE = [0.62, 0.62, 0.5, 1.0, 0.8, 0.8];
 /** насколько далеко за пределы чанка считаем свет */
-const B = 5;
+const B = 4;
 
 class Builder {
   positions: number[] = [];
