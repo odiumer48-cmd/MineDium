@@ -1,7 +1,7 @@
 // Процедурный атлас пиксельных текстур 16x16 (в духе Classic 2009)
 export const TILE = 16;
 export const ATLAS_COLS = 8;
-export const ATLAS_ROWS = 3;
+export const ATLAS_ROWS = 4;
 
 export const T = {
   grassTop: 0,
@@ -20,6 +20,20 @@ export const T = {
   bedrock: 13,
   coalOre: 14,
   snow: 15,
+  glowstone: 16,
+  stoneBrick: 17,
+  mossyCobble: 18,
+  gravel: 19,
+  clay: 20,
+  sandstoneTop: 21,
+  sandstoneSide: 22,
+  ironOre: 23,
+  goldOre: 24,
+  diamondOre: 25,
+  bookshelfSide: 26,
+  obsidian: 27,
+  craftTop: 28,
+  craftSide: 29,
 } as const;
 
 function mulberry32(seed: number) {
@@ -228,6 +242,154 @@ function paintAtlas(): HTMLCanvasElement {
         const v = (rnd() - 0.5) * 14;
         const sparkle = rnd() < 0.05 ? 12 : 0;
         px(T.snow, x, y, 236 + v * 0.5 + sparkle, 242 + v * 0.5 + sparkle, 250 + v * 0.4);
+      }
+  }
+
+  // вспомогательное: рудные пятна на каменной основе
+  const oreSpots = (i: number, seed: number, rgb: [number, number, number]) => {
+    noise(i, [125, 125, 125], 9, seed, 0.05);
+    const rnd = mulberry32(seed + 10);
+    for (let k = 0; k < 4; k++) {
+      const x = 2 + Math.floor(rnd() * 11), y = 2 + Math.floor(rnd() * 11);
+      const blob = [[0, 0], [1, 0], [0, 1], [1, 1], [rnd() < 0.5 ? -1 : 2, rnd() < 0.5 ? 0 : 1]];
+      for (const [dx, dy] of blob) {
+        const v = rnd() * 14;
+        px(i, x + dx, y + dy, rgb[0] + v, rgb[1] + v, rgb[2] + v);
+      }
+    }
+  };
+
+  // 16 — светящийся камень
+  {
+    const rnd = mulberry32(201);
+    for (let y = 0; y < TILE; y++)
+      for (let x = 0; x < TILE; x++) {
+        const v = (rnd() - 0.5) * 30;
+        const clump = rnd() < 0.24 ? 36 : 0;
+        px(T.glowstone, x, y, 198 + v + clump, 168 + v + clump, 82 + v * 0.5 + clump);
+      }
+  }
+  // 17 — каменный кирпич
+  {
+    const rnd = mulberry32(211);
+    for (let y = 0; y < TILE; y++)
+      for (let x = 0; x < TILE; x++) {
+        const v = (rnd() - 0.5) * 14;
+        const row = Math.floor(y / 4);
+        const off = (row % 2) * 4;
+        const mortar = y % 4 === 3 || (x + off) % 8 === 7;
+        if (mortar) px(T.stoneBrick, x, y, 88 + v, 88 + v, 90 + v);
+        else px(T.stoneBrick, x, y, 126 + v, 126 + v, 128 + v);
+      }
+  }
+  // 18 — замшелый булыжник
+  {
+    const rnd = mulberry32(221);
+    const cellTint: number[] = [];
+    for (let i = 0; i < 16; i++) cellTint.push((rnd() - 0.5) * 30);
+    for (let y = 0; y < TILE; y++)
+      for (let x = 0; x < TILE; x++) {
+        const mossy = (x * 7 + y * 13) % 17 < 5 || rnd() < 0.14;
+        if (x % 4 === 0 || y % 4 === 0) {
+          if (mossy) px(T.mossyCobble, x, y, 52 + rnd() * 10, 72 + rnd() * 10, 44 + rnd() * 8);
+          else px(T.mossyCobble, x, y, 66 + rnd() * 10, 66 + rnd() * 10, 68 + rnd() * 10);
+        } else {
+          const t = cellTint[Math.floor(y / 4) * 4 + Math.floor(x / 4)];
+          const v = (rnd() - 0.5) * 14;
+          if (mossy) px(T.mossyCobble, x, y, 84 + t * 0.5 + v, 118 + t * 0.5 + v, 60 + v);
+          else px(T.mossyCobble, x, y, 122 + t + v, 122 + t + v, 124 + t + v);
+        }
+      }
+  }
+  // 19 — гравий
+  {
+    const rnd = mulberry32(231);
+    for (let y = 0; y < TILE; y++)
+      for (let x = 0; x < TILE; x++) {
+        const cell = Math.floor(x / 2) + Math.floor(y / 2) * 8;
+        const base = 96 + ((cell * 37) % 40);
+        const v = (rnd() - 0.5) * 18;
+        const edge = x % 2 === 0 && y % 2 === 0 ? -20 : 0;
+        px(T.gravel, x, y, base + v + edge, base - 6 + v + edge, base - 12 + v + edge);
+      }
+  }
+  // 20 — глина
+  noise(T.clay, [158, 164, 176], 7, 241);
+  // 21/22 — песчаник (верх и бок с полосами)
+  {
+    const rnd = mulberry32(251);
+    for (let y = 0; y < TILE; y++)
+      for (let x = 0; x < TILE; x++) {
+        const v = (rnd() - 0.5) * 12;
+        px(T.sandstoneTop, x, y, 228 + v, 216 + v, 172 + v);
+        const line = y === 3 || y === 12 ? -36 : y === 4 || y === 13 ? -16 : 0;
+        px(T.sandstoneSide, x, y, 220 + v + line, 207 + v + line, 160 + v + line);
+      }
+  }
+  // 23/24/25 — руды: железо, золото, алмазы
+  oreSpots(T.ironOre, 261, [214, 176, 142]);
+  oreSpots(T.goldOre, 271, [248, 214, 78]);
+  oreSpots(T.diamondOre, 281, [92, 228, 222]);
+  // 26 — книжная полка
+  {
+    const rnd = mulberry32(291);
+    const bookCols: [number, number, number][] = [
+      [140, 60, 48], [64, 88, 140], [92, 120, 60], [120, 90, 50], [80, 60, 112], [152, 122, 60],
+    ];
+    for (let y = 0; y < TILE; y++)
+      for (let x = 0; x < TILE; x++) {
+        const v = (rnd() - 0.5) * 14;
+        if (y <= 1 || y >= 14) {
+          px(T.bookshelfSide, x, y, 152 + v, 120 + v, 72 + v);
+        } else if (y === 2 || y === 7 || y === 8 || y === 13) {
+          px(T.bookshelfSide, x, y, 104 + v * 0.5, 80 + v * 0.5, 48 + v * 0.5);
+        } else {
+          const shelf = y > 8 ? 3 : 0;
+          const col = bookCols[(Math.floor(x / 2) + shelf) % bookCols.length];
+          px(T.bookshelfSide, x, y, col[0] + v, col[1] + v, col[2] + v);
+        }
+      }
+  }
+  // 27 — обсидиан
+  {
+    const rnd = mulberry32(301);
+    for (let y = 0; y < TILE; y++)
+      for (let x = 0; x < TILE; x++) {
+        const v = (rnd() - 0.5) * 16;
+        const sparkle = rnd() < 0.06 ? 42 : 0;
+        px(T.obsidian, x, y, 24 + v + sparkle * 0.6, 18 + v + sparkle * 0.4, 32 + v + sparkle);
+      }
+  }
+  // 28 — верстак (верх с сеткой)
+  {
+    const rnd = mulberry32(311);
+    for (let y = 0; y < TILE; y++)
+      for (let x = 0; x < TILE; x++) {
+        const v = (rnd() - 0.5) * 14;
+        if (x === 0 || y === 0 || x === 15 || y === 15) {
+          px(T.craftTop, x, y, 104 + v * 0.5, 80 + v * 0.5, 48 + v * 0.5);
+        } else if (x === 7 || x === 8 || y === 7 || y === 8) {
+          px(T.craftTop, x, y, 122 + v * 0.5, 96 + v * 0.5, 58 + v * 0.5);
+        } else {
+          const row = Math.floor(y / 4);
+          const tint = ((row * 53) % 3) * 5;
+          px(T.craftTop, x, y, 164 + tint + v, 132 + tint + v, 80 + tint * 0.6 + v);
+        }
+      }
+  }
+  // 29 — верстак (бок с панелями)
+  {
+    const rnd = mulberry32(321);
+    for (let y = 0; y < TILE; y++)
+      for (let x = 0; x < TILE; x++) {
+        const v = (rnd() - 0.5) * 14;
+        const panel =
+          (x >= 2 && x <= 6 && y >= 3 && y <= 12) || (x >= 9 && x <= 13 && y >= 3 && y <= 12);
+        const border =
+          panel && (x === 2 || x === 6 || x === 9 || x === 13 || y === 3 || y === 12);
+        if (border) px(T.craftSide, x, y, 96 + v * 0.5, 72 + v * 0.5, 42 + v * 0.5);
+        else if (panel) px(T.craftSide, x, y, 148 + v, 116 + v, 68 + v);
+        else px(T.craftSide, x, y, 164 + v, 132 + v, 80 + v);
       }
   }
   return c;

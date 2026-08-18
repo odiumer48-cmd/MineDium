@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import type { HudData } from "../game/engine";
-import { HOTBAR } from "../game/blocks";
+import { PAGES, PAGE_NAMES } from "../game/blocks";
 import { getTileCanvas } from "../game/textures";
 
 interface Props {
@@ -9,52 +9,44 @@ interface Props {
   toast: { name: string; key: number } | null;
 }
 
-/** Пиксельное сердечко 7×6 */
-function Heart({ filled }: { filled: boolean }) {
+function Heart({ state }: { state: "full" | "half" | "empty" }) {
+  const shape = ".XX.XX.".split("").map((_, x) => x);
   const rows = [".XX.XX.", "XXXXXXX", "XXXXXXX", ".XXXXX.", "..XXX..", "...X..."];
-  const c = filled ? "#e52521" : "rgba(20,20,20,0.72)";
-  const h = filled ? "#ff8b8b" : "transparent";
   return (
-    <svg width="21" height="18" viewBox="0 0 7 6" shapeRendering="crispEdges" className="heart">
+    <svg width="18" height="16" viewBox="0 0 7 6" shapeRendering="crispEdges" className="drop-shadow-[1px_1px_0_rgba(0,0,0,0.9)]">
       {rows.map((row, y) =>
-        row.split("").map((ch, x) =>
-          ch === "X" ? <rect key={`${x}-${y}`} x={x} y={y} width={1.05} height={1.05} fill={c} /> : null,
-        ),
+        row.split("").map((ch, x) => {
+          if (ch !== "X") return null;
+          let fill = "#3a0a0a";
+          if (state === "full") fill = "#e52521";
+          else if (state === "half" && x <= 2) fill = "#e52521";
+          return <rect key={`${x}${y}`} x={shape[x] - x + x} y={y} width={1.06} height={1.06} fill={fill} />;
+        }),
       )}
-      {filled && (
-        <>
-          <rect x={1} y={1} width={1.05} height={1.05} fill={h} />
-          <rect x={2} y={2} width={1.05} height={1.05} fill={h} opacity={0.6} />
-        </>
-      )}
+      {state !== "empty" && <rect x={1} y={1} width={1} height={1} fill="#ff8b8b" />}
     </svg>
   );
 }
 
-function Bubble({ filled }: { filled: boolean }) {
+function Bubble({ dim }: { dim: boolean }) {
   return (
-    <svg width="16" height="16" viewBox="0 0 8 8" shapeRendering="crispEdges">
-      {filled ? (
-        <>
-          <rect x={2} y={1} width={4} height={1} fill="#cfeeff" />
-          <rect x={1} y={2} width={1} height={4} fill="#cfeeff" />
-          <rect x={6} y={2} width={1} height={4} fill="#7db8dd" />
-          <rect x={2} y={6} width={4} height={1} fill="#7db8dd" />
-          <rect x={2} y={2} width={4} height={4} fill="#3e7fb5" />
-          <rect x={2} y={2} width={2} height={2} fill="#9fd4f2" />
-        </>
-      ) : (
-        <rect x={2} y={2} width={4} height={4} fill="rgba(20,30,40,0.6)" />
-      )}
+    <svg width="16" height="16" viewBox="0 0 8 8" shapeRendering="crispEdges" className="drop-shadow-[1px_1px_0_rgba(0,0,0,0.9)]">
+      <rect x={2} y={1} width={4} height={1} fill={dim ? "#27405e" : "#9fd0f0"} />
+      <rect x={1} y={2} width={1} height={4} fill={dim ? "#27405e" : "#9fd0f0"} />
+      <rect x={6} y={2} width={1} height={4} fill={dim ? "#27405e" : "#9fd0f0"} />
+      <rect x={2} y={6} width={4} height={1} fill={dim ? "#27405e" : "#9fd0f0"} />
+      <rect x={3} y={3} width={1} height={1} fill={dim ? "#27405e" : "#e8f7ff"} />
     </svg>
   );
 }
 
 export function Hud({ hud, slot, toast }: Props) {
   const canvasRefs = useRef<(HTMLCanvasElement | null)[]>([]);
+  const page = hud.page;
+  const row = PAGES[page];
 
   useEffect(() => {
-    HOTBAR.forEach((def, i) => {
+    row.forEach((def, i) => {
       const c = canvasRefs.current[i];
       if (!c) return;
       c.width = 40;
@@ -64,21 +56,33 @@ export function Hud({ hud, slot, toast }: Props) {
       ctx.clearRect(0, 0, 40, 40);
       ctx.drawImage(getTileCanvas(def.tiles[2]), 0, 0, 16, 16, 2, 2, 36, 36);
     });
-  }, []);
+  }, [page]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const hearts = Math.ceil(hud.health / 2);
-  const bubbles = Math.ceil(hud.air);
-  const showAir = hud.underwater || hud.air < 10;
-  const lowHealth = hud.mode === "survival" && hud.health <= 4 && hud.health > 0;
+  const hearts: ("full" | "half" | "empty")[] = [];
+  if (hud.mode === "survival") {
+    for (let i = 0; i < 10; i++) {
+      const v = hud.health - i * 2;
+      hearts.push(v >= 2 ? "full" : v === 1 ? "half" : "empty");
+    }
+  }
+  const bubbles: boolean[] = [];
+  if (hud.mode === "survival" && (hud.underwater || hud.air < 10)) {
+    for (let i = 0; i < 10; i++) bubbles.push(hud.air > i);
+  }
 
   return (
     <div className="fixed inset-0 pointer-events-none select-none z-20">
       {/* подводная тонировка */}
       {hud.underwater && <div className="absolute inset-0 bg-[#173f8c]/45" />}
-
-      {/* виньетка урона */}
+      {/* красная виньетка урона */}
       {hud.hurtT > 0 && (
-        <div className="hurt-vignette absolute inset-0" style={{ opacity: hud.hurtT * 0.7 }} />
+        <div
+          className="absolute inset-0"
+          style={{
+            opacity: hud.hurtT * 0.85,
+            background: "radial-gradient(ellipse at center, rgba(255,0,0,0) 42%, rgba(200,0,0,0.55) 100%)",
+          }}
+        />
       )}
 
       {/* прицел */}
@@ -96,65 +100,59 @@ export function Hud({ hud, slot, toast }: Props) {
       <div className="absolute top-2 left-3 font-body text-[14px] md:text-[15px] text-white/90 mc-shadow leading-snug">
         Minecraft Classic 0.0.14a (web)
         <br />
-        FPS: {hud.fps}
-        <br />
-        XYZ: {hud.x} / {hud.y} / {hud.z}
+        FPS: {hud.fps} · XYZ: {hud.x} / {hud.y} / {hud.z}
       </div>
 
-      {/* бейдж режима */}
-      <div className="absolute top-2 right-3 text-right">
-        <div className="mc-panel inline-block px-3 py-2">
-          <div
-            className={`font-display text-[8px] md:text-[9px] mc-shadow ${
-              hud.mode === "creative" ? "text-emerald-300" : "text-amber-300"
-            }`}
-          >
-            {hud.mode === "creative" ? "КРЕАТИВ" : "ВЫЖИВАНИЕ"}
-          </div>
-          {hud.mode === "creative" && (
-            <div className="font-body text-[12px] text-white/70 mt-1">
-              F — полёт {hud.flying ? <span className="text-sky-300">· ВКЛ</span> : "· выкл"}
-              <br />
-              Space / Shift — вверх / вниз
-            </div>
-          )}
+      {/* чипы режима */}
+      <div className="absolute top-2 right-3 flex flex-col items-end gap-1.5">
+        <div className="font-display text-[8px] px-3 py-2 bg-black/55 border-2 border-black text-white/90 mc-shadow">
+          {hud.mode === "creative" ? "КРЕАТИВ" : "ВЫЖИВАНИЕ"}
         </div>
+        {hud.flying && (
+          <div className="font-display text-[7px] px-3 py-2 bg-sky-900/60 border-2 border-black text-sky-200 mc-shadow">
+            ПОЛЁТ · F — ВЫКЛ
+          </div>
+        )}
       </div>
+
+      {/* здоровье и воздух */}
+      {hud.mode === "survival" && (
+        <div className="absolute bottom-[108px] inset-x-0 flex justify-center">
+          <div className="relative w-[490px] max-w-[92vw]">
+            <div className="absolute left-0 bottom-0 flex gap-[2px]">
+              {hearts.map((h, i) => (
+                <Heart key={i} state={h} />
+              ))}
+            </div>
+            {bubbles.length > 0 && (
+              <div className="absolute right-0 bottom-0 flex gap-[2px]">
+                {bubbles.map((b, i) => (
+                  <Bubble key={i} dim={!b} />
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* название выбранного блока */}
       {toast && (
         <div
           key={toast.key}
-          className="block-toast absolute bottom-[132px] inset-x-0 text-center font-body text-xl md:text-[22px] text-white mc-shadow"
+          className="block-toast absolute bottom-[138px] inset-x-0 text-center font-body text-xl md:text-[22px] text-white mc-shadow"
         >
           {toast.name}
         </div>
       )}
 
-      {/* здоровье и воздух */}
-      {hud.mode === "survival" && (
-        <div className="absolute bottom-[76px] inset-x-0 flex items-end justify-center gap-1">
-          {Array.from({ length: 10 }, (_, i) => (
-            <span key={i} className={lowHealth ? "heart lowbeat" : ""}>
-              <Heart filled={i < hearts} />
-            </span>
-          ))}
+      {/* хотбар + страницы */}
+      <div className="absolute bottom-3 inset-x-0 flex flex-col items-center gap-1.5">
+        <div className="font-body text-[12px] text-white/75 mc-shadow tracking-wide">
+          <span className="text-white/45">[Q]</span> {PAGE_NAMES[page]} · стр. {page + 1}/{PAGES.length}{" "}
+          <span className="text-white/45">[E]</span>
         </div>
-      )}
-      {showAir && (
-        <div className="absolute bottom-[76px] inset-x-0 flex justify-center">
-          <div className="translate-x-[190px] flex gap-[1px]">
-            {Array.from({ length: 10 }, (_, i) => (
-              <Bubble key={i} filled={i < bubbles} />
-            ))}
-          </div>
-        </div>
-      )}
-
-      {/* хотбар */}
-      <div className="absolute bottom-3 inset-x-0 flex justify-center">
         <div className="flex gap-[3px] p-[3px] bg-black/50 border-2 border-black/80">
-          {HOTBAR.map((def, i) => (
+          {row.map((def, i) => (
             <div key={def.id} className={`hotbar-slot ${i === slot ? "selected" : ""}`}>
               <canvas
                 ref={(el) => {

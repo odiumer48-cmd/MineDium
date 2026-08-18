@@ -1,6 +1,7 @@
 import { createNoise2D } from "simplex-noise";
 import {
-  AIR, BEDROCK, BLOCKS, COAL, DIRT, GRASS, LEAVES, LOG, SAND, SNOW, STONE, WATER,
+  AIR, BEDROCK, BLOCKS, CLAY, COAL, DIAMOND_ORE, DIRT, GOLD_ORE, GRASS, GRAVEL,
+  IRON_ORE, LEAVES, LOG, SAND, SANDSTONE, SNOW, STONE, WATER,
   type WorldType,
 } from "./blocks";
 
@@ -100,6 +101,17 @@ export class World {
     return this.skyH[x + z * this.sx];
   }
 
+  /** Y верхнего блока воды в колонке (-1, если воды нет) — для плавучести */
+  topWater(x: number, z: number): number {
+    if (x < 0 || z < 0 || x >= this.sx || z >= this.sz) return -1;
+    for (let y = this.sy - 1; y >= 0; y--) {
+      const id = this.data[this.idx(x, y, z)];
+      if (id === WATER) return y;
+      if (id !== AIR && id !== LEAVES) break;
+    }
+    return -1;
+  }
+
   /** Высота верхнего твёрдого блока в колонке (для спавна) */
   topSolid(x: number, z: number): number {
     for (let y = this.sy - 1; y >= 0; y--) {
@@ -158,19 +170,55 @@ export class World {
       }
     }
 
-    // угольные жилы
-    const veins = Math.floor((this.sx * this.sz) / 55);
-    for (let v = 0; v < veins; v++) {
+    // рудные жилы: чем ценнее руда, тем глубже и реже
+    const area = this.sx * this.sz;
+    const vein = (block: number, count: number, minY: number, maxY: number, sizeMin: number, sizeVar: number) => {
+      for (let v = 0; v < count; v++) {
+        const x = 1 + Math.floor(rnd() * (this.sx - 2));
+        const z = 1 + Math.floor(rnd() * (this.sz - 2));
+        const h = this.heights[x + z * this.sx];
+        const top = Math.min(maxY, h - 4);
+        if (top <= minY) continue;
+        const y = minY + Math.floor(rnd() * (top - minY));
+        const size = sizeMin + Math.floor(rnd() * sizeVar);
+        for (let i = 0; i < size; i++) {
+          const bx = x + Math.floor(rnd() * 2) - (rnd() < 0.5 ? 1 : 0);
+          const by = y + Math.floor(rnd() * 2) - (rnd() < 0.5 ? 1 : 0);
+          const bz = z + Math.floor(rnd() * 2) - (rnd() < 0.5 ? 1 : 0);
+          if (this.get(bx, by, bz) === STONE) this.set(bx, by, bz, block);
+        }
+      }
+    };
+    vein(COAL, Math.floor(area / 55), 2, 40, 3, 3);
+    vein(IRON_ORE, Math.floor(area / 70), 2, 24, 2, 3);
+    vein(GOLD_ORE, Math.floor(area / 150), 2, 12, 2, 2);
+    vein(DIAMOND_ORE, Math.floor(area / 230), 1, 8, 1, 2);
+
+    // гравийные карманы
+    for (let v = 0, n = Math.floor(area / 170); v < n; v++) {
       const x = 1 + Math.floor(rnd() * (this.sx - 2));
       const z = 1 + Math.floor(rnd() * (this.sz - 2));
       const h = this.heights[x + z * this.sx];
       const y = 2 + Math.floor(rnd() * Math.max(1, h - 5));
-      const size = 2 + Math.floor(rnd() * 3);
+      const size = 3 + Math.floor(rnd() * 4);
       for (let i = 0; i < size; i++) {
         const bx = x + Math.floor(rnd() * 2) - (rnd() < 0.5 ? 1 : 0);
         const by = y + Math.floor(rnd() * 2) - (rnd() < 0.5 ? 1 : 0);
         const bz = z + Math.floor(rnd() * 2) - (rnd() < 0.5 ? 1 : 0);
-        if (this.get(bx, by, bz) === STONE) this.set(bx, by, bz, COAL);
+        const cur = this.get(bx, by, bz);
+        if (cur === STONE || cur === DIRT) this.set(bx, by, bz, GRAVEL);
+      }
+    }
+
+    // песчаник под песком и глина на дне водоёмов
+    for (let x = 0; x < this.sx; x++) {
+      for (let z = 0; z < this.sz; z++) {
+        const h = this.heights[x + z * this.sx];
+        if (h <= SEA_LEVEL + 1 && this.get(x, h, z) === SAND) {
+          if (h - 2 >= 1) this.set(x, h - 2, z, SANDSTONE);
+          if (h - 3 >= 1 && this.get(x, h - 3, z) === STONE) this.set(x, h - 3, z, SANDSTONE);
+          if (rnd() < 0.16 && h - 1 >= 1) this.set(x, h - 1, z, CLAY);
+        }
       }
     }
 

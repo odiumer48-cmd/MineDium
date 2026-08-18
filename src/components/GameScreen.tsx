@@ -3,7 +3,7 @@ import { GameEngine, type HudData } from "../game/engine";
 import { Hud } from "./Hud";
 import { PauseMenu } from "./PauseMenu";
 import { HelpOverlay } from "./HelpOverlay";
-import { HOTBAR, WORLD_TYPES, type WorldConfig } from "../game/blocks";
+import { PAGES, WORLD_TYPES, type WorldConfig } from "../game/blocks";
 
 interface Props {
   config: WorldConfig;
@@ -12,7 +12,7 @@ interface Props {
 }
 
 const EMPTY_HUD: HudData = {
-  fps: 0, x: 0, y: 0, z: 0, underwater: false,
+  fps: 0, x: 0, y: 0, z: 0, page: 0, underwater: false,
   mode: "creative", health: 20, air: 10, hurtT: 0, dead: false, flying: false,
 };
 
@@ -38,9 +38,9 @@ export function GameScreen({ config, onError, onExit }: Props) {
         {
           onHud: setHud,
           onLock: setLocked,
-          onSlot: (i) => {
+          onSlot: (p, i) => {
             setSlot(i);
-            setToast({ name: HOTBAR[i].name, key: Date.now() });
+            setToast({ name: PAGES[p][i].name, key: Date.now() });
           },
           onDeath: (cause) => setDeathCause(cause),
           onPauseRequest: () => setPaused((p) => !p),

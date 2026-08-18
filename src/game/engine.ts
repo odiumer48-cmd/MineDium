@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { CHUNK, SEA_LEVEL, World } from "./world";
-import { AIR, BLOCKS, HOTBAR, WATER, type GameMode, type WorldConfig } from "./blocks";
+import { AIR, BLOCKS, PAGES, WATER, type GameMode, type WorldConfig } from "./blocks";
 import { buildChunkMeshes } from "./mesher";
 import { getAtlasCanvas, getTileCanvas, sampleTileColors } from "./textures";
 import { GameAudio } from "./audio";
@@ -10,6 +10,7 @@ export interface HudData {
   x: number;
   y: number;
   z: number;
+  page: number;
   underwater: boolean;
   mode: GameMode;
   health: number;
@@ -22,7 +23,7 @@ export interface HudData {
 export interface EngineCallbacks {
   onHud: (d: HudData) => void;
   onLock: (locked: boolean) => void;
-  onSlot: (index: number) => void;
+  onSlot: (page: number, index: number) => void;
   onDeath: (cause: string) => void;
   onPauseRequest: () => void;
 }
@@ -71,6 +72,7 @@ export class GameEngine {
   private locked = false;
   private paused = false;
   private keys = new Set<string>();
+  private page = 0;
   private slot = 0;
 
   // режим выживания
@@ -83,6 +85,10 @@ export class GameEngine {
   private fallFrom: number | null = null;
   private dead = false;
   private flying = false;
+  /** буфер прыжка и «койот-тайм» — прыжок прощает запоздалые нажатия */
+  private jumpBufferT = 0;
+  private coyoteT = 0;
+  private landDip = 0;
 
   // вода
   private wasFeetInWater = false;
@@ -263,7 +269,7 @@ export class GameEngine {
   }
 
   private setHandBlock() {
-    const def = HOTBAR[this.slot];
+    const def = PAGES[this.page][this.slot];
     let tex = this.handTextures.get(def.id);
     if (!tex) {
       tex = new THREE.CanvasTexture(getTileCanvas(def.tiles[2]));
@@ -306,16 +312,18 @@ export class GameEngine {
     this.chunkMeshes.set(key, meshes);
   }
 
+  /** свет расходится на B блоков за границу чанка — перестраиваем 3×3 */
   private rebuildAt(x: number, z: number) {
     const cx = x >> 4;
     const cz = z >> 4;
-    const lx = x & 15;
-    const lz = z & 15;
-    this.rebuildChunk(cx, cz);
-    if (lx === 0 && cx > 0) this.rebuildChunk(cx - 1, cz);
-    if (lx === 15 && cx < this.world.sx / CHUNK - 1) this.rebuildChunk(cx + 1, cz);
-    if (lz === 0 && cz > 0) this.rebuildChunk(cx, cz - 1);
-    if (lz === 15 && cz < this.world.sz / CHUNK - 1) this.rebuildChunk(cx, cz + 1);
+    const ccx = this.world.sx / CHUNK;
+    const ccz = this.world.sz / CHUNK;
+    for (let dx = -1; dx <= 1; dx++)
+      for (let dz = -1; dz <= 1; dz++) {
+        const nx = cx + dx;
+        const nz = cz + dz;
+        if (nx >= 0 && nz >= 0 && nx < ccx && nz < ccz) this.rebuildChunk(nx, nz);
+      }
   }
 
   /** Изменить блок + пересчитать свет колонки + перестроить меши */
@@ -356,6 +364,9 @@ export class GameEngine {
     this.hurtT = 0;
     this.fallFrom = null;
     this.dead = false;
+    this.jumpBufferT = 0;
+    this.coyoteT = 0;
+    this.landDip = 0;
     this.lock();
   }
 
@@ -411,16 +422,20 @@ export class GameEngine {
   private onWheel = (e: WheelEvent) => {
     if (this.paused) return;
     const d = e.deltaY > 0 ? 1 : -1;
-    this.setSlot((this.slot + d + HOTBAR.length) % HOTBAR.length);
+    const row = PAGES[this.page];
+    this.setSlot(this.page, (this.slot + d + row.length) % row.length);
   };
 
   private onKeyDown = (e: KeyboardEvent) => {
     if (e.code === "Space") e.preventDefault();
     if (this.paused) return;
     this.keys.add(e.code);
+    if (e.code === "Space" && !e.repeat) this.jumpBufferT = 0.14;
+    if (e.code === "KeyQ") this.setPage((this.page + PAGES.length - 1) % PAGES.length);
+    if (e.code === "KeyE") this.setPage((this.page + 1) % PAGES.length);
     if (e.code.startsWith("Digit")) {
       const n = parseInt(e.code.slice(5), 10);
-      if (n >= 1 && n <= HOTBAR.length) this.setSlot(n - 1);
+      if (n >= 1 && n <= PAGES[this.page].length) this.setSlot(this.page, n - 1);
     }
     if (e.code === "KeyF" && this.config.mode === "creative") {
       this.flying = !this.flying;
@@ -437,11 +452,17 @@ export class GameEngine {
     this.renderer.setSize(window.innerWidth, window.innerHeight);
   };
 
-  private setSlot(i: number) {
-    if (i === this.slot) return;
+  private setSlot(page: number, i: number) {
+    if (page === this.page && i === this.slot) return;
+    this.page = page;
     this.slot = i;
     this.setHandBlock();
-    this.cb.onSlot(i);
+    this.cb.onSlot(page, i);
+  }
+
+  private setPage(p: number) {
+    if (p === this.page) return;
+    this.setSlot(p, Math.min(this.slot, PAGES[p].length - 1));
   }
 
   // ---------- действия ----------
@@ -501,9 +522,9 @@ export class GameEngine {
     const minY = this.pos.y, maxY = this.pos.y + 1.8;
     const minZ = this.pos.z - 0.3, maxZ = this.pos.z + 0.3;
     if (px + 1 > minX && px < maxX && py + 1 > minY && py < maxY && pz + 1 > minZ && pz < maxZ) {
-      if (BLOCKS[HOTBAR[this.slot].id].solid) return;
+      if (BLOCKS[PAGES[this.page][this.slot].id].solid) return;
     }
-    this.setBlock(px, py, pz, HOTBAR[this.slot].id);
+    this.setBlock(px, py, pz, PAGES[this.page][this.slot].id);
     this.audio.place();
   }
 
@@ -616,6 +637,7 @@ export class GameEngine {
 
   private updatePlayer(dt: number) {
     if (this.dead) return;
+    this.jumpBufferT = Math.max(0, this.jumpBufferT - dt);
     const k = this.keys;
     let f = 0, r = 0;
     if (k.has("KeyW")) f += 1;
@@ -629,42 +651,69 @@ export class GameEngine {
     const inWater = feetId === WATER || bodyId === WATER;
     const space = k.has("Space");
 
+    const sprint = k.has("ControlLeft") || k.has("ControlRight");
     const creativeFly = this.config.mode === "creative" && this.flying;
-    const baseSpeed = creativeFly ? 9.5 : 4.35;
-    const speed = baseSpeed * (inWater ? (creativeFly ? 0.8 : 0.5) : 1);
-
     const sin = Math.sin(this.yaw), cos = Math.cos(this.yaw);
-    let mx = (-sin * f + cos * r) * speed;
-    let mz = (-cos * f - sin * r) * speed;
-    const len = Math.hypot(mx, mz);
-    if (len > speed && speed > 0) { mx = (mx / len) * speed; mz = (mz / len) * speed; }
-    this.vel.x = mx;
-    this.vel.z = mz;
+    let wx = -sin * f + cos * r;
+    let wz = -cos * f - sin * r;
+    const wlen = Math.hypot(wx, wz);
+    if (wlen > 1) { wx /= wlen; wz /= wlen; }
 
     if (creativeFly) {
-      let vy = 0;
-      if (space) vy += speed;
-      if (k.has("ShiftLeft") || k.has("ShiftRight")) vy -= speed;
-      this.vel.y = vy;
+      // полёт в направлении взгляда; Space/Shift — вверх/вниз; Ctrl — ускорение
+      const speed = sprint ? 17 : 10;
+      const cp = Math.cos(this.pitch);
+      const spn = Math.sin(this.pitch);
+      let vy = -spn * f;
+      if (space) vy += 1;
+      if (k.has("ShiftLeft") || k.has("ShiftRight")) vy -= 1;
+      const tx = wx * cp, tz = wz * cp;
+      const tl = Math.hypot(tx, vy, tz) || 1;
+      const s2 = Math.min(tl, 1) * speed;
+      const ap = Math.min(1, 9 * dt);
+      this.vel.x += ((tx / tl) * s2 - this.vel.x) * ap;
+      this.vel.z += ((tz / tl) * s2 - this.vel.z) * ap;
+      this.vel.y += ((vy / tl) * s2 - this.vel.y) * ap;
     } else if (inWater) {
-      // вода: мягкое погружение, уверенное всплытие, прыжок у поверхности выбрасывает на берег
-      const headId = this.world.get(fx, Math.floor(this.pos.y + 1.5), fz);
-      const atSurface = headId !== WATER;
-      this.vel.y -= 7 * dt;
-      if (space) {
-        if (atSurface && this.vel.y > -0.5) {
-          this.vel.y = 6.2; // выпрыгнуть на берег
-        } else {
-          this.vel.y = Math.min(this.vel.y + 30 * dt, 4.3);
-        }
-      }
-      this.vel.y = Math.max(this.vel.y, -3.2);
+      // вода: инерция, плавучесть у поверхности, всплытие и выпрыгивание на берег
+      const speed = sprint ? 4.8 : 3.4;
+      const ap = Math.min(1, 6.5 * dt);
+      this.vel.x += (wx * speed - this.vel.x) * ap;
+      this.vel.z += (wz * speed - this.vel.z) * ap;
+      const topW = this.world.topWater(fx, fz);
+      const surface = topW >= 0 ? topW + 0.9 : -999;
+      const depth = surface - this.pos.y;
+      const headId2 = this.world.get(fx, Math.floor(this.pos.y + 1.5), fz);
+      let targetY: number;
+      if (space) targetY = headId2 === WATER ? 3.6 : 6.4;
+      else if (depth > 1.15) targetY = -1.7;
+      else targetY = 2.3; // держаться у поверхности
+      this.vel.y += (targetY - this.vel.y) * Math.min(1, (space && headId2 !== WATER ? 14 : 5.5) * dt);
+      this.vel.y = Math.max(-3.4, Math.min(this.vel.y, 6.6));
     } else {
+      // бег с инерцией: плавный разгон, трение, спринт на Ctrl
+      const speed = sprint ? 6.3 : 4.35;
+      if (wlen > 0.01) {
+        const ap = Math.min(1, (this.onGround ? 16 : 4.2) * dt);
+        this.vel.x += (wx * speed - this.vel.x) * ap;
+        this.vel.z += (wz * speed - this.vel.z) * ap;
+      } else {
+        const fr = Math.min(1, (this.onGround ? 13 : 0.5) * dt);
+        this.vel.x -= this.vel.x * fr;
+        this.vel.z -= this.vel.z * fr;
+      }
+      // гравитация + прыжок с буфером нажатия и «койот-таймом»
       this.vel.y -= 27 * dt;
-      this.vel.y = Math.max(this.vel.y, -42);
-      if (space && this.onGround) this.vel.y = 8.5;
+      this.vel.y = Math.max(this.vel.y, -46);
+      this.coyoteT = this.onGround ? 0.1 : Math.max(0, this.coyoteT - dt);
+      if (this.jumpBufferT > 0 && this.coyoteT > 0) {
+        this.vel.y = 8.7;
+        this.jumpBufferT = 0;
+        this.coyoteT = 0;
+      }
     }
 
+    const impactV = this.vel.y;
     const wasGround = this.onGround;
     this.onGround = false;
     this.collideAxis("x", this.vel.x * dt);
@@ -674,6 +723,11 @@ export class GameEngine {
     // границы мира
     this.pos.x = Math.max(0.31, Math.min(this.world.sx - 0.31, this.pos.x));
     this.pos.z = Math.max(0.31, Math.min(this.world.sz - 0.31, this.pos.z));
+
+    // жёсткое приземление — камера чуть «проседает»
+    if (this.onGround && !wasGround && impactV < -8) {
+      this.landDip = Math.min(1, -impactV / 26);
+    }
 
     // урон от падения (только выживание, не в воде)
     if (this.config.mode === "survival") {
@@ -701,11 +755,15 @@ export class GameEngine {
       }
     }
 
-    // вода: всплеск при выныривании
+    // вода: всплеск при входе и при выныривании
     const feetInWaterNow = feetId === WATER;
     if (this.wasFeetInWater && !feetInWaterNow && this.vel.y > 2.5) {
       this.spawnSplash(this.pos.x, this.pos.y + 0.3, this.pos.z);
       this.audio.splash();
+    } else if (!this.wasFeetInWater && feetInWaterNow && impactV < -7) {
+      this.spawnSplash(this.pos.x, this.pos.y + 0.4, this.pos.z);
+      this.audio.splash();
+      this.vel.y *= 0.6;
     }
     this.wasFeetInWater = feetInWaterNow;
 
@@ -744,7 +802,7 @@ export class GameEngine {
     this.dmgCd = Math.max(0, this.dmgCd - dt);
 
     // шаги и покачивание
-    const moving = len > 0.1;
+    const moving = wlen > 0.01;
     if (moving && (this.onGround || inWater)) {
       this.bobPhase += dt * (inWater ? 6 : 9.5);
       const s = Math.sin(this.bobPhase);
@@ -793,9 +851,14 @@ export class GameEngine {
 
     // камера
     this.recoilT = Math.max(0, this.recoilT - dt * 5);
+    this.landDip = Math.max(0, this.landDip - dt * 3.2);
     const bobY = this.onGround ? Math.sin(this.bobPhase * 2) * 0.045 : 0;
-    this.camera.position.set(this.pos.x, this.pos.y + 1.62 + bobY, this.pos.z);
-    this.camera.rotation.set(this.pitch + Math.sin(this.recoilT * Math.PI) * 0.045, this.yaw, 0);
+    this.camera.position.set(this.pos.x, this.pos.y + 1.62 + bobY - this.landDip * 0.1, this.pos.z);
+    this.camera.rotation.set(
+      this.pitch + Math.sin(this.recoilT * Math.PI) * 0.045 - this.landDip * 0.08,
+      this.yaw,
+      0,
+    );
 
     // рука
     this.swingT = Math.max(0, this.swingT - dt * 4.2);
@@ -852,6 +915,7 @@ export class GameEngine {
   private emitHud(underwater: boolean) {
     this.cb.onHud({
       fps: this.fps,
+      page: this.page,
       x: Math.floor(this.pos.x),
       y: Math.floor(this.pos.y),
       z: Math.floor(this.pos.z),
