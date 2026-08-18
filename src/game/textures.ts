@@ -19,6 +19,7 @@ export const T = {
   water: 12,
   bedrock: 13,
   coalOre: 14,
+  snow: 15,
 } as const;
 
 function mulberry32(seed: number) {
@@ -218,6 +219,16 @@ function paintAtlas(): HTMLCanvasElement {
         px(T.coalOre, x + dx, y + dy, 34 + v, 34 + v, 36 + v);
       }
     }
+  }
+  // 15 — снег
+  {
+    const rnd = mulberry32(191);
+    for (let y = 0; y < TILE; y++)
+      for (let x = 0; x < TILE; x++) {
+        const v = (rnd() - 0.5) * 14;
+        const sparkle = rnd() < 0.05 ? 12 : 0;
+        px(T.snow, x, y, 236 + v * 0.5 + sparkle, 242 + v * 0.5 + sparkle, 250 + v * 0.4);
+      }
   }
   return c;
 }

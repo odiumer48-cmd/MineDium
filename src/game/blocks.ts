@@ -14,6 +14,7 @@ export const BRICK = 10;
 export const BEDROCK = 11;
 export const WATER = 12;
 export const COAL = 13;
+export const SNOW = 14;
 
 export type SoundKind = "soft" | "hard" | "wood" | "plant" | "glass" | "sand";
 
@@ -47,7 +48,24 @@ export const BLOCKS: Record<number, BlockDef> = {
   [BEDROCK]: { id: BEDROCK, name: "Коренная порода", tiles: [T.bedrock, T.bedrock, T.bedrock], solid: true, opaque: true, breakable: false, sound: "hard" },
   [WATER]: { id: WATER, name: "Вода", tiles: [T.water, T.water, T.water], solid: false, opaque: false, transparent: true, breakable: false, sound: "soft" },
   [COAL]: { id: COAL, name: "Угольная руда", tiles: [T.coalOre, T.coalOre, T.coalOre], solid: true, opaque: true, breakable: true, sound: "hard" },
+  [SNOW]: { id: SNOW, name: "Снег", tiles: [T.snow, T.snow, T.snow], solid: true, opaque: true, breakable: true, sound: "soft" },
 };
+
+export type GameMode = "creative" | "survival";
+export type WorldType = "classic" | "islands" | "mountains" | "plains";
+
+export interface WorldConfig {
+  type: WorldType;
+  mode: GameMode;
+  seed: number;
+}
+
+export const WORLD_TYPES: { id: WorldType; name: string; desc: string }[] = [
+  { id: "classic", name: "Классика", desc: "Холмы, озёра и леса — как в 2009-м" },
+  { id: "islands", name: "Архипелаг", desc: "Острова, разбросанные по океану" },
+  { id: "mountains", name: "Горы", desc: "Высокие пики со снежными шапками" },
+  { id: "plains", name: "Равнины", desc: "Пологие луга, много деревьев" },
+];
 
 /** Хотбар в духе Classic: 9 слотов */
 export const HOTBAR: BlockDef[] = [
