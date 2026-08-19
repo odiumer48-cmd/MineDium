@@ -360,17 +360,30 @@ export class World {
       if (beach) return SAND;
       return GRASS;
     })();
-    const r = hash2(tx, tz, this.seed ^ 0x7ee5);
+    // Проходимый лес: деревья на джиттер-сетке — не более одного на ячейку,
+    // между стволами всегда минимум 3 блока.
+    const inCell = (cell: number, prob: number, jmin: number, jvar: number) => {
+      const cx = Math.floor(tx / cell), cz = Math.floor(tz / cell);
+      if (hash2(cx, cz, this.seed ^ (0x7ee5 + cell)) >= prob) return false;
+      const jx = cx * cell + jmin + Math.floor(hash2(cx, cz, this.seed ^ (cell * 7 + 11)) * jvar);
+      const jz = cz * cell + jmin + Math.floor(hash2(cx, cz, this.seed ^ (cell * 13 + 29)) * jvar);
+      return tx === jx && tz === jz;
+    };
+    const cellRnd = (cell: number) => {
+      const cx = Math.floor(tx / cell), cz = Math.floor(tz / cell);
+      return hash2(cx, cz, this.seed ^ (cell * 31 + 77));
+    };
     let kind = -1;
-    if (biome === B_DESERT) { if (top === SAND && r < 0.02) kind = 4; }
-    else if (biome === B_SNOWY) { if (top === SNOW || top === GRASS ? r < 0.05 : false) kind = 3; }
-    else if (biome === B_TAIGA) { if ((top === GRASS || top === SNOW) && r < 0.09) kind = 3; }
+    if (biome === B_DESERT) { if (top === SAND && inCell(6, 0.35, 1, 4)) kind = 4; }
+    else if (biome === B_SNOWY) { if ((top === SNOW || top === GRASS) && inCell(6, 0.5, 1, 4)) kind = 3; }
+    else if (biome === B_TAIGA) { if ((top === GRASS || top === SNOW) && inCell(4, 0.78, 1, 2)) kind = 3; }
     else if (biome === B_FOREST) {
-      if (top === GRASS) {
-        if (r < 0.1) kind = 1; else if (r < 0.16) kind = 2; else if (r < 0.24) kind = 0;
+      if (top === GRASS && inCell(5, 0.72, 1, 3)) {
+        const r2 = cellRnd(5);
+        kind = r2 < 0.3 ? 1 : r2 < 0.55 ? 2 : 0;
       }
-    } else if (top === GRASS) {
-      if (r < 0.018) kind = 0; else if (r < 0.026) kind = 2;
+    } else if (top === GRASS && inCell(7, 0.32, 1, 5)) {
+      kind = cellRnd(7) < 0.7 ? 0 : 2;
     }
     if (kind < 0) return null;
     const h = kind === 0 ? 4 + (hash2(tx, tz, this.seed ^ 1) % 2)

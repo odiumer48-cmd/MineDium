@@ -7,8 +7,10 @@ import { WorldsScreen } from "./components/WorldsScreen";
 import { WORLD_TYPES, type WorldConfig } from "./game/blocks";
 import { T, getTileDataURL } from "./game/textures";
 import { getWorld, newWorldId, type RestoreData, type WorldRecord } from "./game/save";
+import { NetLobby } from "./components/NetLobby";
+import type { NetSession } from "./game/net";
 
-type Screen = "title" | "create" | "worlds" | "loading" | "game" | "error";
+type Screen = "title" | "create" | "worlds" | "net" | "loading" | "game" | "error";
 
 interface Pending {
   meta: WorldMeta;
@@ -59,6 +61,8 @@ export default function App() {
   const [pending, setPending] = useState<Pending | null>(null);
   const [restore, setRestore] = useState<RestoreData | null>(null);
   const [decoding, setDecoding] = useState(false);
+  const [netSession, setNetSession] = useState<NetSession | null>(null);
+  const [netName, setNetName] = useState("Игрок");
 
   const handleGameError = useCallback((message: string) => {
     setGameError(message);
@@ -102,6 +106,31 @@ export default function App() {
     setScreen("error");
   }, []);
 
+  // сетевая игра: хост запускает свой мир, гость получает мир от хоста
+  const handleHosted = useCallback(
+    (session: NetSession, rec: WorldRecord, name: string) => {
+      setNetSession(session);
+      setNetName(name);
+      openWorld(rec.id);
+    },
+    [openWorld],
+  );
+
+  const handleJoined = useCallback(
+    (session: NetSession, name: string, config: WorldConfig, rest: RestoreData) => {
+      setNetSession(session);
+      setNetName(name);
+      setPending({
+        meta: { id: "net-" + Date.now().toString(36), name: "Сетевой мир", created: Date.now() },
+        config,
+      });
+      setRestore(rest);
+      setDecoding(false);
+      setScreen("loading");
+    },
+    [],
+  );
+
   // даём экрану загрузки отрисоваться до тяжёлого конструктора движка
   useEffect(() => {
     if (screen !== "loading") return;
@@ -115,6 +144,7 @@ export default function App() {
       {screen === "title" && (
         <TitleScreen
           onPlay={() => setScreen("worlds")}
+          onNet={() => setScreen("net")}
           onHelp={() => setShowHelp(true)}
         />
       )}
@@ -131,6 +161,13 @@ export default function App() {
           onOpen={openWorld}
         />
       )}
+      {screen === "net" && (
+        <NetLobby
+          onBack={() => setScreen("title")}
+          onHosted={handleHosted}
+          onJoined={handleJoined}
+        />
+      )}
       {screen === "loading" && pending && <LoadingScreen pending={pending} decoding={decoding} />}
       {screen === "game" && pending && (
         <GameScreen
@@ -138,8 +175,14 @@ export default function App() {
           config={pending.config}
           meta={pending.meta}
           restore={restore ?? undefined}
+          net={netSession}
+          netName={netName}
           onError={handleGameError}
-          onExit={() => setScreen("title")}
+          onExit={() => {
+            netSession?.close();
+            setNetSession(null);
+            setScreen("title");
+          }}
         />
       )}
       {screen === "error" && (

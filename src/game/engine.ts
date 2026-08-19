@@ -15,6 +15,7 @@ import {
   type Slot, type Stack, type Tool,
 } from "./inventory";
 import type { InvSave, PlayerSave, RestoreData } from "./save";
+import { NetSession, type NetMsg } from "./net";
 
 export interface HudData {
   fps: number;
@@ -92,6 +93,10 @@ export interface EngineCallbacks {
   onToast?: (s: string) => void;
   /** игрок ткнул ПКМ по печи */
   onFurnace: () => void;
+  /** сетевая игра */
+  onChat?: (who: string, text: string) => void;
+  onNetOpen?: (peerName: string) => void;
+  onNetClose?: () => void;
 }
 
 interface Particle {
@@ -127,6 +132,40 @@ const DEATH_CAUSES: Record<string, string> = {
 };
 
 export const CAM_MODE_NAMES = ["От первого лица", "От третьего (спереди)", "От третьего (сзади)", "Зум"];
+
+/** «Стив» — используется и для вида от третьего лица, и для удалённых игроков */
+function buildSteveModel(): { group: THREE.Group; legs: THREE.Object3D[]; arms: THREE.Object3D[] } {
+  const g = new THREE.Group();
+  const mk = (w: number, h: number, d: number, color: number) =>
+    new THREE.Mesh(new THREE.BoxGeometry(w, h, d), new THREE.MeshBasicMaterial({ color }));
+  const limbMk = (w: number, h: number, d: number, color: number) => {
+    const geo = new THREE.BoxGeometry(w, h, d);
+    geo.translate(0, -h / 2, 0);
+    return new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color }));
+  };
+  const head = mk(0.48, 0.48, 0.48, 0xd29b68);
+  head.position.set(0, 1.56, 0);
+  const hair = mk(0.49, 0.14, 0.49, 0x4a3322);
+  hair.position.set(0, 1.74, 0);
+  const body = mk(0.48, 0.6, 0.24, 0x2a8f8f);
+  body.position.set(0, 1.02, 0);
+  g.add(head, hair, body);
+  const arms: THREE.Object3D[] = [];
+  const legs: THREE.Object3D[] = [];
+  for (const x of [-0.34, 0.34]) {
+    const a = limbMk(0.2, 0.66, 0.2, 0xd29b68);
+    a.position.set(x, 1.28, 0);
+    g.add(a);
+    arms.push(a);
+  }
+  for (const x of [-0.13, 0.13]) {
+    const l = limbMk(0.22, 0.72, 0.22, 0x4a4a9e);
+    l.position.set(x, 0.72, 0);
+    g.add(l);
+    legs.push(l);
+  }
+  return { group: g, legs, arms };
+}
 
 const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
 
@@ -204,6 +243,21 @@ export class GameEngine {
   private crackTexs: THREE.Texture[] = [];
   private digTickT = 0;
   private meleeCd = 0;
+  private typing = false;
+
+  // сеть
+  private net: NetSession | null = null;
+  private netName = "Игрок";
+  private netT = 0;
+  private remoteApply = false;
+  private peerName = "Гость";
+  private remote: {
+    model: THREE.Group;
+    legs: THREE.Object3D[];
+    arms: THREE.Object3D[];
+    x: number; y: number; z: number; yaw: number;
+    phase: number; moving: boolean;
+  } | null = null;
 
   // камера и зум
   private camMode = 0;
@@ -265,10 +319,19 @@ export class GameEngine {
   private hudTimer = 0;
   private disposed = false;
 
-  constructor(canvas: HTMLCanvasElement, cb: EngineCallbacks, config: WorldConfig, restore?: RestoreData) {
+  constructor(
+    canvas: HTMLCanvasElement,
+    cb: EngineCallbacks,
+    config: WorldConfig,
+    restore?: RestoreData,
+    net?: NetSession | null,
+    netName?: string,
+  ) {
     this.canvas = canvas;
     this.cb = cb;
     this.config = config;
+    this.net = net ?? null;
+    if (netName) this.netName = netName;
     if (config.mode === "creative") this.flying = true;
 
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: "high-performance" });
@@ -396,6 +459,28 @@ export class GameEngine {
     canvas.addEventListener("contextmenu", this.onCtx);
 
     this.emitInv();
+
+    // сетевая игра
+    if (this.net) {
+      const n = this.net;
+      n.onOpen = () => {
+        n.send({ t: "hello", name: this.netName });
+        if (n.isHost) {
+          n.send({
+            t: "world",
+            type: this.config.type,
+            seed: this.config.seed,
+            mode: this.config.mode,
+            edits: this.world.serializeEdits(),
+            spawn: [this.spawnPos.x, this.spawnPos.y, this.spawnPos.z],
+          });
+        }
+      };
+      n.onMsg = (m) => this.onNetMsg(m);
+      n.onClose = () => this.cb.onNetClose?.();
+      if (n.open) n.onOpen();
+    }
+
     this.lastT = performance.now();
     this.raf = requestAnimationFrame(this.loop);
   }
@@ -687,6 +772,7 @@ export class GameEngine {
   }
 
   private setBlock(x: number, y: number, z: number, id: number) {
+    if (this.net?.open && !this.remoteApply) this.net.send({ t: "blk", x, y, z, id });
     this.world.set(x, y, z, id);
     this.rebuildAt(x, z);
   }
@@ -1024,6 +1110,8 @@ export class GameEngine {
   };
 
   private onKeyDown = (e: KeyboardEvent) => {
+    const tag = (e.target as HTMLElement | null)?.tagName;
+    if (tag === "INPUT" || tag === "TEXTAREA") return; // печатаем в чате
     if (e.code === "Space") e.preventDefault();
     if (this.paused) return;
     this.keys.add(e.code);
@@ -1916,6 +2004,7 @@ export class GameEngine {
     this.updateEating(dt);
     this.updateMining(dt);
     this.updateFurnaces(dt);
+    this.updateRemote(dt);
     this.updateItems(dt);
     this.updateParticles(dt);
     this.updateSky(dt);
@@ -2092,9 +2181,111 @@ export class GameEngine {
     });
   }
 
+  // ---------- сетевая игра ----------
+  setTyping(b: boolean) {
+    this.typing = b;
+    if (b) this.keys.clear();
+  }
+
+  chat(text: string) {
+    const t = text.trim();
+    if (!t) return;
+    this.net?.send({ t: "msg", text: t });
+    this.cb.onChat?.(this.netName + " (вы)", t);
+  }
+
+  private onNetMsg(m: NetMsg) {
+    switch (m.t) {
+      case "hello":
+        this.peerName = m.name || "Игрок";
+        this.cb.onNetOpen?.(this.peerName);
+        break;
+      case "pos":
+        this.ensureRemote();
+        if (this.remote) {
+          const r = this.remote;
+          if (r.x === 0 && r.y === -999) { r.x = m.x; r.y = m.y; r.z = m.z; } // первый тик — без интерполяции
+          r.moving = Math.hypot(m.x - r.x, m.z - r.z) > 0.06;
+          r.x = m.x; r.y = m.y; r.z = m.z; r.yaw = m.yaw;
+        }
+        break;
+      case "blk": {
+        this.remoteApply = true;
+        this.setBlock(m.x, m.y, m.z, m.id);
+        this.remoteApply = false;
+        break;
+      }
+      case "msg":
+        this.cb.onChat?.(this.peerName, m.text);
+        break;
+      case "bye":
+        this.cb.onNetClose?.();
+        break;
+    }
+  }
+
+  private ensureRemote() {
+    if (this.remote) return;
+    const b = buildSteveModel();
+    b.group.position.set(0, -999, 0);
+    this.scene.add(b.group);
+    // тег с именем
+    const c = document.createElement("canvas");
+    c.width = 256; c.height = 64;
+    const ctx = c.getContext("2d")!;
+    ctx.font = "bold 30px 'IBM Plex Mono', monospace";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillStyle = "rgba(10,10,12,0.6)";
+    ctx.fillRect(16, 8, 224, 48);
+    ctx.fillStyle = "#ffffff";
+    ctx.fillText(this.peerName.slice(0, 14), 128, 34);
+    const tex = new THREE.CanvasTexture(c);
+    tex.magFilter = THREE.NearestFilter;
+    const tag = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: false, transparent: true }));
+    tag.scale.set(1.7, 0.42, 1);
+    tag.position.y = 2.18;
+    b.group.add(tag);
+    this.remote = { model: b.group, legs: b.legs, arms: b.arms, x: 0, y: -999, z: 0, yaw: 0, phase: 0, moving: false };
+  }
+
+  private updateRemote(dt: number) {
+    if (!this.net?.open || !this.remote) {
+      if (this.remote) { this.scene.remove(this.remote.model); this.remote = null; }
+      return;
+    }
+    // отправка своей позиции ~12 раз/с
+    this.netT += dt;
+    if (this.netT >= 0.08) {
+      this.netT = 0;
+      this.net.send({
+        t: "pos",
+        x: +this.pos.x.toFixed(3), y: +this.pos.y.toFixed(3), z: +this.pos.z.toFixed(3),
+        yaw: +this.yaw.toFixed(3), pitch: +this.pitch.toFixed(3),
+      });
+    }
+    // интерполяция удалённого игрока
+    const r = this.remote;
+    const k = Math.min(1, 14 * dt);
+    r.model.position.x += (r.x - r.model.position.x) * k;
+    r.model.position.y += (r.y - r.model.position.y) * k;
+    r.model.position.z += (r.z - r.model.position.z) * k;
+    r.model.rotation.y = r.yaw + Math.PI;
+    if (r.moving) {
+      r.phase += dt * 9;
+      const s = Math.sin(r.phase) * 0.7;
+      r.legs[0].rotation.x = s; r.legs[1].rotation.x = -s;
+      r.arms[0].rotation.x = -s * 0.7; r.arms[1].rotation.x = s * 0.7;
+    } else {
+      r.legs[0].rotation.x *= 0.8; r.legs[1].rotation.x *= 0.8;
+      r.arms[0].rotation.x *= 0.8; r.arms[1].rotation.x *= 0.8;
+    }
+  }
+
   dispose() {
     this.disposed = true;
     cancelAnimationFrame(this.raf);
+    this.net?.close();
     window.removeEventListener("resize", this.onResize);
     window.removeEventListener("blur", this.onBlur);
     document.removeEventListener("pointerlockchange", this.onLockChange);

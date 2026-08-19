@@ -6,7 +6,8 @@ import { HelpOverlay } from "./HelpOverlay";
 import { InventoryScreen } from "./InventoryScreen";
 import { BLOCKS, WORLD_TYPES, type WorldConfig } from "../game/blocks";
 import { CREATIVE_DEFAULT, TOOL_DUR, isTool, parseTool } from "../game/inventory";
-import { encodeBlocks, saveWorld, type RestoreData } from "../game/save";
+import { saveWorld, type RestoreData } from "../game/save";
+import type { NetSession } from "../game/net";
 
 export interface WorldMeta {
   id: string;
@@ -18,6 +19,8 @@ interface Props {
   config: WorldConfig;
   meta: WorldMeta;
   restore?: RestoreData;
+  net?: NetSession | null;
+  netName?: string;
   onError: (message: string) => void;
   onExit: () => void;
 }
@@ -30,7 +33,7 @@ const EMPTY_HUD: HudData = {
   armorPoints: 0, hunger: 20, camMode: 0,
 };
 
-export function GameScreen({ config, meta, restore, onError, onExit }: Props) {
+export function GameScreen({ config, meta, restore, net, netName, onError, onExit }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const engineRef = useRef<GameEngine | null>(null);
   const [hud, setHud] = useState<HudData>(EMPTY_HUD);
@@ -45,6 +48,15 @@ export function GameScreen({ config, meta, restore, onError, onExit }: Props) {
   const [inv, setInv] = useState<InvKind>(null);
   const invRef = useRef<InvKind>(null);
   invRef.current = inv;
+  // сетевой чат
+  const [chatOpen, setChatOpen] = useState(false);
+  const chatOpenRef = useRef(false);
+  chatOpenRef.current = chatOpen;
+  const [chatText, setChatText] = useState("");
+  const [chatMsgs, setChatMsgs] = useState<{ who: string; text: string; key: number }[]>([]);
+  const [peerName, setPeerName] = useState("");
+  const netRef = useRef<NetSession | null>(null);
+  netRef.current = net ?? null;
   const deadRef = useRef(false);
   deadRef.current = !!deathCause;
   const toastRef = useRef<typeof setToast>(() => {});
@@ -109,9 +121,22 @@ export function GameScreen({ config, meta, restore, onError, onExit }: Props) {
             setInv("furnace");
           },
           onToast: (s) => setToast({ name: s, key: Date.now() }),
+          onChat: (who, text) => {
+            setChatMsgs((m) => [...m.slice(-6), { who, text, key: Date.now() + Math.random() }]);
+          },
+          onNetOpen: (p) => {
+            setPeerName(p);
+            setToast({ name: `${p} присоединился к миру`, key: Date.now() });
+          },
+          onNetClose: () => {
+            setPeerName("");
+            setToast({ name: "Соединение с игроком разорвано", key: Date.now() });
+          },
         },
         config,
         restore,
+        net ?? null,
+        netName,
       );
     } catch (err) {
       onError(
@@ -129,7 +154,14 @@ export function GameScreen({ config, meta, restore, onError, onExit }: Props) {
     const onKey = (e: KeyboardEvent) => {
       if (e.code === "Escape") {
         if (invRef.current) closeInv();
-        else setPaused(true);
+        else if (chatOpenRef.current) {
+          setChatOpen(false);
+          engineRef.current?.setTyping(false);
+        } else setPaused(true);
+      }
+      if (e.code === "Enter" && !e.repeat && netRef.current && !invRef.current && !chatOpenRef.current) {
+        setChatOpen(true);
+        engineRef.current?.setTyping(true);
       }
       if (e.code === "KeyE" && !e.repeat && !deadRef.current) {
         const eng = engineRef.current;
@@ -157,7 +189,14 @@ export function GameScreen({ config, meta, restore, onError, onExit }: Props) {
       engine?.dispose();
       engineRef.current = null;
     };
-  }, [config, restore, onError, doSave]);
+  }, [config, restore, onError, doSave, net, netName]);
+
+  // сообщения чата гаснут через 9 секунд
+  useEffect(() => {
+    if (chatMsgs.length === 0) return;
+    const t = setTimeout(() => setChatMsgs((m) => m.slice(1)), 9000);
+    return () => clearTimeout(t);
+  }, [chatMsgs]);
 
   // автосохранение каждые 25 секунд + при паузе/инвентаре
   useEffect(() => {
@@ -212,6 +251,51 @@ export function GameScreen({ config, meta, restore, onError, onExit }: Props) {
       <canvas ref={canvasRef} className="fixed inset-0 w-full h-full block cursor-crosshair" />
       {!paused && !deathCause && !inv && (
         <Hud hud={hud} hotbar={hotbar} selected={selIdx} toast={toast} />
+      )}
+
+      {/* сетевой чат */}
+      {net && (
+        <>
+          <div className="fixed left-3 bottom-[118px] z-20 flex flex-col-reverse gap-1 pointer-events-none max-w-[48vw]">
+            {[...chatMsgs].reverse().map((m) => (
+              <div key={m.key} className="chat-msg font-body text-[14px] text-white bg-black/60 border-l-2 border-amber-300/70 px-2 py-[3px]">
+                <span className="text-amber-300">{m.who}:</span> {m.text}
+              </div>
+            ))}
+          </div>
+          {chatOpen && !deathCause ? (
+            <div className="fixed left-3 bottom-[80px] z-40 w-[430px] max-w-[82vw]">
+              <input
+                autoFocus
+                className="mc-input w-full font-body text-[14px]"
+                placeholder="Сообщение… (Enter — отправить, Esc — закрыть)"
+                value={chatText}
+                maxLength={120}
+                onChange={(e) => setChatText(e.target.value)}
+                onKeyDown={(e) => {
+                  e.stopPropagation();
+                  if (e.key === "Enter") {
+                    engineRef.current?.chat(chatText);
+                    setChatText("");
+                    setChatOpen(false);
+                    engineRef.current?.setTyping(false);
+                    canvasRef.current?.focus();
+                  } else if (e.key === "Escape") {
+                    setChatText("");
+                    setChatOpen(false);
+                    engineRef.current?.setTyping(false);
+                  }
+                }}
+              />
+            </div>
+          ) : (
+            !inv && !paused && !deathCause && peerName && (
+              <div className="fixed right-3 bottom-[80px] z-20 font-body text-[13px] text-white/65 mc-shadow pointer-events-none">
+                Enter — чат с {peerName}
+              </div>
+            )
+          )}
+        </>
       )}
 
       {/* подсказка, пока мышь не захвачена */}

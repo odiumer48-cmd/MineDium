@@ -293,6 +293,20 @@ body,
 .mc-shadow {
   text-shadow: 2px 2px 0 rgba(0, 0, 0, 0.85);
 }
+
+@keyframes chatIn {
+  from {
+    opacity: 0;
+    transform: translateX(-8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+.chat-msg {
+  animation: chatIn 0.18s ease-out both;
+}
 .mc-shadow-light {
   text-shadow: 1px 1px 0 rgba(255, 255, 255, 0.55);
 }

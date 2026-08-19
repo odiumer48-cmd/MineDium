@@ -20,10 +20,11 @@ const SPLASHES = [
 
 interface Props {
   onPlay: () => void;
+  onNet: () => void;
   onHelp: () => void;
 }
 
-export function TitleScreen({ onPlay, onHelp }: Props) {
+export function TitleScreen({ onPlay, onNet, onHelp }: Props) {
   const bg = useMemo(() => getTileDataURL(T.dirt), []);
   const [splash] = useState(() => SPLASHES[Math.floor(Math.random() * SPLASHES.length)]);
 
@@ -82,8 +83,8 @@ export function TitleScreen({ onPlay, onHelp }: Props) {
           <button className="mc-btn" onClick={onPlay}>
             Одиночная игра
           </button>
-          <button className="mc-btn" disabled>
-            Сетевая игра (скоро)
+          <button className="mc-btn" onClick={onNet}>
+            Сетевая игра
           </button>
           <button className="mc-btn" onClick={onHelp}>
             Управление
