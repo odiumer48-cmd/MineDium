@@ -202,6 +202,7 @@ export class GameEngine {
   private duskCol = new THREE.Color(0.9, 0.55, 0.32);
   private daylight = 1;
   private handGroup = new THREE.Group();
+  private armGroup = new THREE.Group();
   private handMesh!: THREE.Mesh;
   private handTextures = new Map<number, THREE.Texture>();
   private swingT = 0;

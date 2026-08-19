@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { memo, useCallback, useMemo, useRef, useState } from "react";
 import type { InvSnapshot } from "../game/engine";
 import type { Slot } from "../game/inventory";
 import {
@@ -95,7 +95,7 @@ function Arrow({ big }: { big?: boolean }) {
   );
 }
 
-function RecipeRow({ r }: { r: Recipe }) {
+const RecipeRow = memo(function RecipeRow({ r }: { r: Recipe }) {
   const psize = r.pattern?.length ?? 0;
   const cells: (number | 0)[] = [];
   if (r.kind === "shaped") {
@@ -124,13 +124,18 @@ function RecipeRow({ r }: { r: Recipe }) {
       </span>
     </div>
   );
-}
+});
 
 export function InventoryScreen({
   snap, kind, onClickSlot, onCraftTake, onPickCreative, onSelectSlot, onClose,
 }: Props) {
-  const [mouse, setMouse] = useState({ x: 0, y: 0 });
+  const cursorRef = useRef<HTMLDivElement>(null);
   const [showRecipes, setShowRecipes] = useState(false);
+
+  const onMove = useCallback((e: { clientX: number; clientY: number }) => {
+    const el = cursorRef.current;
+    if (el) el.style.transform = `translate(${e.clientX - 18}px, ${e.clientY - 18}px)`;
+  }, []);
 
   const gridSize = kind === "bench" ? 3 : 2;
   const title = kind === "palette" ? "Выбор блоков" : kind === "bench" ? "Верстак" : "Инвентарь";
@@ -141,7 +146,7 @@ export function InventoryScreen({
   return (
     <div
       className="fixed inset-0 z-40 bg-black/65 flex items-center justify-center p-3 font-body"
-      onMouseMove={(e) => setMouse({ x: e.clientX, y: e.clientY })}
+      onMouseMove={onMove}
       onContextMenu={(e) => e.preventDefault()}
     >
       <div className="mc-gui p-4 md:p-5 max-w-[860px] w-auto fade-up max-h-[94vh] overflow-y-auto">
@@ -263,7 +268,10 @@ export function InventoryScreen({
 
       {/* стек в курсоре */}
       {snap.cursor && (
-        <div className="fixed z-50 pointer-events-none" style={{ left: mouse.x - 18, top: mouse.y - 18 }}>
+        <div
+          ref={cursorRef}
+          className="fixed z-50 pointer-events-none left-0 top-0 will-change-transform"
+        >
           <img
             src={itemIcon(snap.cursor.id)}
             alt=""
