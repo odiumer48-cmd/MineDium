@@ -276,9 +276,10 @@ export class World {
   private genChunk(cx: number, cz: number, data: Uint8Array) {
     const x0 = cx * 16, z0 = cz * 16;
     const w = (x: number, y: number, z: number, id: number) => {
-      const lx = x - x0, lz = z - z0;
-      if (lx < 0 || lx > 15 || lz < 0 || lz > 15 || y < 0 || y >= this.sy) return;
-      data[this.cidx(lx, y, lz)] = id;
+      // floor — защита от дробных координат (Uint8Array молча игнорирует нецелые индексы)
+      const lx = (x | 0) - x0, lz = (z | 0) - z0, iy = y | 0;
+      if (lx < 0 || lx > 15 || lz < 0 || lz > 15 || iy < 0 || iy >= this.sy) return;
+      data[this.cidx(lx, iy, lz)] = id;
     };
     const caveSeed = this.seed ^ 0x5f356495;
 
@@ -386,11 +387,12 @@ export class World {
       kind = cellRnd(7) < 0.7 ? 0 : 2;
     }
     if (kind < 0) return null;
-    const h = kind === 0 ? 4 + (hash2(tx, tz, this.seed ^ 1) % 2)
-      : kind === 1 ? 5 + (hash2(tx, tz, this.seed ^ 2) % 2)
-      : kind === 2 ? 4 + (hash2(tx, tz, this.seed ^ 3) % 2)
-      : kind === 3 ? 7 + (hash2(tx, tz, this.seed ^ 4) % 3)
-      : 2 + (hash2(tx, tz, this.seed ^ 5) % 3);
+    // ВАЖНО: высоты целочисленные — дробный y молча не пишется в Uint8Array
+    const h = kind === 0 ? 4 + Math.floor(hash2(tx, tz, this.seed ^ 1) * 2)
+      : kind === 1 ? 5 + Math.floor(hash2(tx, tz, this.seed ^ 2) * 2)
+      : kind === 2 ? 4 + Math.floor(hash2(tx, tz, this.seed ^ 3) * 2)
+      : kind === 3 ? 7 + Math.floor(hash2(tx, tz, this.seed ^ 4) * 3)
+      : 2 + Math.floor(hash2(tx, tz, this.seed ^ 5) * 3);
     return { kind, h };
   }
 
