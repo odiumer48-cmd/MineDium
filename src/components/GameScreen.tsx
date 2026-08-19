@@ -22,7 +22,7 @@ interface Props {
   onExit: () => void;
 }
 
-type InvKind = null | "inv" | "bench" | "palette";
+type InvKind = null | "inv" | "bench" | "palette" | "furnace";
 
 const EMPTY_HUD: HudData = {
   fps: 0, x: 0, y: 0, z: 0, underwater: false,
@@ -102,6 +102,12 @@ export function GameScreen({ config, meta, restore, onError, onExit }: Props) {
             engineRef.current?.setCraftSize(3);
             setInv("bench");
           },
+          onFurnace: () => {
+            try {
+              if (document.pointerLockElement) document.exitPointerLock();
+            } catch { /* игнорируем */ }
+            setInv("furnace");
+          },
           onToast: (s) => setToast({ name: s, key: Date.now() }),
         },
         config,
@@ -116,16 +122,20 @@ export function GameScreen({ config, meta, restore, onError, onExit }: Props) {
     engineRef.current = engine;
 
     const onLockErr = () => setLockError(true);
+    const closeInv = () => {
+      if (invRef.current === "furnace") engineRef.current?.closeFurnace();
+      setInv(null);
+    };
     const onKey = (e: KeyboardEvent) => {
       if (e.code === "Escape") {
-        if (invRef.current) setInv(null);
+        if (invRef.current) closeInv();
         else setPaused(true);
       }
       if (e.code === "KeyE" && !e.repeat && !deadRef.current) {
         const eng = engineRef.current;
         if (!eng) return;
         if (invRef.current) {
-          setInv(null);
+          closeInv();
         } else {
           try {
             if (document.pointerLockElement) document.exitPointerLock();
@@ -161,6 +171,12 @@ export function GameScreen({ config, meta, restore, onError, onExit }: Props) {
   const resume = useCallback(() => {
     setDeathCause(null);
     setPaused(false);
+  }, []);
+
+  /** Закрыть инвентарь / верстак / печь */
+  const closeInv = useCallback(() => {
+    if (invRef.current === "furnace") engineRef.current?.closeFurnace();
+    setInv(null);
   }, []);
 
   const exitSave = useCallback(() => {
@@ -229,14 +245,17 @@ export function GameScreen({ config, meta, restore, onError, onExit }: Props) {
         <InventoryScreen
           snap={snap}
           kind={inv}
-          onClickSlot={(i, right) => engineRef.current?.invClick(i, right)}
+          onClickSlot={(i, right) => {
+            if (i >= 300) engineRef.current?.furnaceClick(i, right);
+            else engineRef.current?.invClick(i, right);
+          }}
           onCraftTake={() => engineRef.current?.invCraftTake()}
           onPickCreative={(id) => {
             engineRef.current?.creativePick(id);
             setToast({ name: BLOCKS[id].name, key: Date.now() });
           }}
           onSelectSlot={(i) => engineRef.current?.selectSlot(i)}
-          onClose={() => setInv(null)}
+          onClose={closeInv}
         />
       )}
 

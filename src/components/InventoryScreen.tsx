@@ -10,7 +10,7 @@ import { getToolIconDataURL } from "../game/textures";
 
 interface Props {
   snap: InvSnapshot;
-  kind: "inv" | "bench" | "palette";
+  kind: "inv" | "bench" | "palette" | "furnace";
   onClickSlot: (i: number, right: boolean) => void;
   onCraftTake: () => void;
   onPickCreative: (id: number) => void;
@@ -83,6 +83,25 @@ function SlotView({
   );
 }
 
+/** Иконка пламени, заполняющаяся снизу вверх по мере горения */
+function FlameIcon({ fill, active }: { fill: number; active: boolean }) {
+  const h = Math.round(Math.max(0, Math.min(1, fill)) * 9);
+  return (
+    <svg width="18" height="18" viewBox="0 0 9 9" shapeRendering="crispEdges">
+      {/* контур пламени */}
+      <path
+        d="M4 0 L5 2 L7 3 L8 5 L8 7 L6 9 L3 9 L1 7 L1 5 L2 3 L3 2 Z"
+        fill={active ? "#3f3f3f" : "#8b8b8b"}
+        opacity="0.5"
+      />
+      {/* заполнение */}
+      {active && h > 0 && (
+        <rect x="2" y={9 - h} width="5" height={h} fill="#f0a028" />
+      )}
+    </svg>
+  );
+}
+
 function Arrow({ big }: { big?: boolean }) {
   const s = big ? 1.4 : 1;
   return (
@@ -138,7 +157,11 @@ export function InventoryScreen({
   }, []);
 
   const gridSize = kind === "bench" ? 3 : 2;
-  const title = kind === "palette" ? "Выбор блоков" : kind === "bench" ? "Верстак" : "Инвентарь";
+  const title =
+    kind === "palette" ? "Выбор блоков"
+    : kind === "bench" ? "Верстак"
+    : kind === "furnace" ? "Печь"
+    : "Инвентарь";
 
   const recipes2 = useMemo(() => RECIPES.filter((r) => !r.bench), []);
   const recipes3 = useMemo(() => RECIPES.filter((r) => r.bench), []);
@@ -185,6 +208,59 @@ export function InventoryScreen({
                   </div>
                 ))}
               </div>
+            </div>
+          </>
+        ) : kind === "furnace" ? (
+          <>
+            <div className="flex items-center justify-center gap-6 mb-5">
+              {/* вход + топливо */}
+              <div className="flex flex-col gap-[4px] items-center">
+                <SlotView slot={snap.furnace?.input ?? null} title="Что плавить" onDown={(r) => onClickSlot(300, r)} />
+                {/* индикатор горения */}
+                <div className="w-[18px] h-[18px] relative my-[2px]">
+                  <FlameIcon fill={snap.furnace?.burn01 ?? 0} active={!!snap.furnace?.active} />
+                </div>
+                <SlotView slot={snap.furnace?.fuel ?? null} title="Топливо (уголь, брёвна, доски)" onDown={(r) => onClickSlot(301, r)} />
+              </div>
+              {/* стрелка прогресса */}
+              <div className="relative w-[64px] h-[26px]">
+                <svg width="64" height="26" viewBox="0 0 32 13" shapeRendering="crispEdges" className="absolute inset-0 opacity-30">
+                  <rect x="0" y="5" width="20" height="3" fill="#3f3f3f" />
+                  <rect x="20" y="2" width="4" height="9" fill="#3f3f3f" />
+                  <rect x="24" y="4" width="4" height="5" fill="#3f3f3f" />
+                  <rect x="28" y="6" width="4" height="1" fill="#3f3f3f" />
+                </svg>
+                <svg
+                  width="64" height="26" viewBox="0 0 32 13" shapeRendering="crispEdges"
+                  className="absolute inset-0"
+                  style={{ clipPath: `inset(0 ${100 - Math.round((snap.furnace?.progress01 ?? 0) * 100)}% 0 0)` }}
+                >
+                  <rect x="0" y="5" width="20" height="3" fill="#f0a028" />
+                  <rect x="20" y="2" width="4" height="9" fill="#f0a028" />
+                  <rect x="24" y="4" width="4" height="5" fill="#f0a028" />
+                  <rect x="28" y="6" width="4" height="1" fill="#f0a028" />
+                </svg>
+              </div>
+              {/* выход */}
+              <SlotView slot={snap.furnace?.out ?? null} size={56} title="Результат — кликни, чтобы забрать" onDown={(r) => onClickSlot(302, r)} />
+            </div>
+
+            <p className="text-[#5a5a5a] text-[12px] mb-4 text-center leading-snug">
+              Сверху — руда или сырое мясо, снизу — уголь / брёвна / доски.
+              Железная руда → слиток, мясо → жареное (сытнее).
+            </p>
+
+            {/* рюкзак и хотбар */}
+            <div className="grid grid-cols-9 gap-[4px] justify-center mb-[6px]">
+              {snap.main.map((s, i) => (
+                <SlotView key={i} slot={s} size={44} onDown={(right) => onClickSlot(9 + i, right)} />
+              ))}
+            </div>
+            <div className="h-[2px] bg-[#9d9d9d] mb-[8px] mx-auto w-[88%]" />
+            <div className="grid grid-cols-9 gap-[4px] justify-center">
+              {snap.hotbar.map((s, i) => (
+                <SlotView key={i} slot={s} size={44} selected={i === snap.selected} onDown={(right) => onClickSlot(i, right)} />
+              ))}
             </div>
           </>
         ) : (

@@ -72,6 +72,9 @@ export const SMELT: Record<number, number> = {
   [CHICKEN]: COOKED_CHICKEN,
 };
 
+/** Время плавки одной единицы, сек */
+export const SMELT_TIME = 8;
+
 export const SMELT_LIST: { input: number; out: number }[] = Object.entries(SMELT).map(
   ([k, v]) => ({ input: Number(k), out: v }),
 );

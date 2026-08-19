@@ -297,6 +297,51 @@ export class GameAudio {
     this.blip(900, 300, 0.07, 0.05, "triangle");
   }
 
+  /** Шипение крипера */
+  creeperHiss() {
+    if (!this.ready) return;
+    const ctx = this.ctx!;
+    const t = ctx.currentTime;
+    const src = ctx.createBufferSource();
+    src.buffer = this.noiseBuf;
+    src.loop = true;
+    const f = ctx.createBiquadFilter();
+    f.type = "highpass";
+    f.frequency.value = 3200;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(0.22, t + 0.15);
+    g.gain.setValueAtTime(0.22, t + 1.1);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 1.5);
+    src.connect(f).connect(g).connect(this.master!);
+    src.start(t);
+    src.stop(t + 1.6);
+  }
+
+  /** Взрыв */
+  explode() {
+    this.noiseBurst(90, 0.5, 0.6, 0.7);
+    this.noiseBurst(320, 0.8, 0.35, 0.4);
+    this.blip(70, 30, 0.5, 0.4, "sine");
+  }
+
+  /** Житель: «хмм» */
+  villagerHmm() {
+    this.blip(190, 150, 0.16, 0.08, "sawtooth");
+    this.blip(150, 120, 0.2, 0.06, "sawtooth");
+  }
+
+  /** Паук: стрёкот */
+  spiderHiss() {
+    this.noiseBurst(4200, 5, 0.08, 0.09);
+    this.noiseBurst(3600, 5, 0.06, 0.07);
+  }
+
+  /** Треск горящей печи */
+  furnaceCrackle() {
+    this.noiseBurst(1800 + Math.random() * 900, 3, 0.04, 0.04);
+  }
+
   splash() {
     this.noiseBurst(820 + Math.random() * 200, 0.7, 0.28, 0.34);
     this.blip(340, 130, 0.22, 0.1, "sine");

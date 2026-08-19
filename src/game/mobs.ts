@@ -1,9 +1,15 @@
 import * as THREE from "three";
 import type { World } from "./world";
-import { BLOCKS, GRASS, DIRT, SAND, SNOW, WATER, AIR } from "./blocks";
+import {
+  BLOCKS, GRASS, DIRT, SAND, SNOW, WATER, AIR,
+  PLANKS, FENCE, COBBLE, BOOKSHELF, CRAFTING_TABLE, FURNACE,
+} from "./blocks";
 import { APPLE, PORK, BEEF, CHICKEN } from "./inventory";
 
-export type MobKind = "pig" | "cow" | "chicken" | "sheep" | "zombie" | "skeleton";
+export type MobKind =
+  | "pig" | "cow" | "chicken" | "sheep"
+  | "zombie" | "skeleton" | "creeper" | "spider"
+  | "villager" | "pillager";
 
 export const FOOD_DROP: Partial<Record<MobKind, { id: number; n: [number, number] }>> = {
   pig: { id: PORK, n: [1, 2] },
@@ -24,8 +30,12 @@ const DEFS: Record<MobKind, MobDef> = {
   cow: { w: 1.0, h: 1.15, hp: 10, speed: 1.0, hostile: false },
   chicken: { w: 0.5, h: 0.62, hp: 4, speed: 1.35, hostile: false },
   sheep: { w: 0.95, h: 1.05, hp: 8, speed: 1.05, hostile: false },
+  villager: { w: 0.6, h: 1.8, hp: 20, speed: 0.9, hostile: false },
   zombie: { w: 0.6, h: 1.8, hp: 20, speed: 2.15, hostile: true },
   skeleton: { w: 0.6, h: 1.8, hp: 16, speed: 2.0, hostile: true },
+  pillager: { w: 0.6, h: 1.8, hp: 22, speed: 2.1, hostile: true },
+  creeper: { w: 0.55, h: 1.6, hp: 18, speed: 2.3, hostile: true },
+  spider: { w: 1.2, h: 0.72, hp: 14, speed: 2.5, hostile: true },
 };
 
 export interface MobCtx {
@@ -34,7 +44,9 @@ export interface MobCtx {
   damagePlayer: (n: number) => void;
   drop: (id: number, n: number, x: number, y: number, z: number) => void;
   flame: (x: number, y: number, z: number) => void;
-  sound: (k: "hurt" | "death" | "bow") => void;
+  sound: (k: "hurt" | "death" | "bow" | "hiss" | "explode" | "hmm" | "spider") => void;
+  /** взрыв крипера: центр + радиус */
+  explode: (x: number, y: number, z: number, r: number) => void;
 }
 
 function mat(color: number, shade = 1) {
@@ -134,8 +146,7 @@ function buildModel(kind: MobKind): { group: THREE.Group; parts: Parts } {
       g.add(l);
       parts.legs.push(l);
     }
-  } else {
-    // скелет
+  } else if (kind === "skeleton") {
     const head = box(0.44, 0.44, 0.44, 0xdcdcdc);
     head.position.set(0, 1.58, 0);
     const body = box(0.36, 0.6, 0.18, 0xc8c8c8);
@@ -150,6 +161,91 @@ function buildModel(kind: MobKind): { group: THREE.Group; parts: Parts } {
     for (const x of [-0.11, 0.11]) {
       const l = limb(0.14, 0.72, 0.14, 0xb8b8b8);
       l.position.set(x, 0.72, 0);
+      g.add(l);
+      parts.legs.push(l);
+    }
+  } else if (kind === "creeper") {
+    // зелёное тело, 4 короткие ножки, лицо на голове
+    const head = box(0.5, 0.5, 0.5, 0x48b53c);
+    head.position.set(0, 1.35, 0);
+    const face = box(0.34, 0.26, 0.02, 0x0c240c);
+    face.position.set(0, 1.33, 0.26);
+    const body = box(0.42, 0.66, 0.26, 0x3da330);
+    body.position.set(0, 0.77, 0);
+    g.add(head, face, body);
+    for (const [x, z] of [[-0.14, -0.08], [0.14, -0.08], [-0.14, 0.08], [0.14, 0.08]]) {
+      const l = limb(0.2, 0.44, 0.2, 0x35912a);
+      l.position.set(x, 0.44, z);
+      g.add(l);
+      parts.legs.push(l);
+    }
+  } else if (kind === "spider") {
+    // широкое тело, красные глаза, 8 ножек
+    const abdomen = box(0.9, 0.36, 0.72, 0x3a3128);
+    abdomen.position.set(0, 0.42, -0.22);
+    const thorax = box(0.56, 0.34, 0.5, 0x4a4038);
+    thorax.position.set(0, 0.42, 0.22);
+    const head = box(0.5, 0.3, 0.4, 0x4a4038);
+    head.position.set(0, 0.44, 0.56);
+    const eyeL = box(0.1, 0.08, 0.02, 0xd82020);
+    eyeL.position.set(-0.12, 0.5, 0.77);
+    const eyeR = box(0.1, 0.08, 0.02, 0xd82020);
+    eyeR.position.set(0.12, 0.5, 0.77);
+    g.add(abdomen, thorax, head, eyeL, eyeR);
+    for (let i = 0; i < 4; i++) {
+      for (const side of [-1, 1]) {
+        const l = limb(0.09, 0.42, 0.09, 0x2c2620);
+        l.position.set(side * 0.5, 0.42, 0.42 - i * 0.28);
+        l.rotation.z = side * 0.75;
+        g.add(l);
+        parts.legs.push(l);
+      }
+    }
+  } else if (kind === "villager") {
+    // коричневая роба, большой нос, руки в рукавах
+    const head = box(0.48, 0.48, 0.48, 0xc99668);
+    head.position.set(0, 1.56, 0);
+    const nose = box(0.12, 0.24, 0.14, 0xb5825a);
+    nose.position.set(0, 1.5, 0.3);
+    const body = box(0.5, 0.72, 0.28, 0x7a5a3c);
+    body.position.set(0, 0.98, 0);
+    const arms = box(0.66, 0.18, 0.2, 0x7a5a3c);
+    arms.position.set(0, 1.18, 0.1);
+    g.add(head, nose, body, arms);
+    for (const x of [-0.13, 0.13]) {
+      const l = limb(0.2, 0.62, 0.2, 0x4a3c30);
+      l.position.set(x, 0.62, 0);
+      g.add(l);
+      parts.legs.push(l);
+    }
+  } else {
+    // разбойник: серый, с арбалетом
+    const head = box(0.46, 0.46, 0.46, 0x8f8f96);
+    head.position.set(0, 1.57, 0);
+    const hood = box(0.5, 0.2, 0.5, 0x3a3f46);
+    hood.position.set(0, 1.72, 0);
+    const body = box(0.46, 0.62, 0.26, 0x4a4f56);
+    body.position.set(0, 1.01, 0);
+    const belt = box(0.48, 0.12, 0.28, 0x6a5038);
+    belt.position.set(0, 0.78, 0);
+    g.add(head, hood, body, belt);
+    for (const x of [-0.33, 0.33]) {
+      const a = limb(0.16, 0.62, 0.16, 0x8f8f96);
+      a.position.set(x, 1.26, 0);
+      if (x > 0) a.rotation.x = -Math.PI / 2.6; // держит арбалет
+      g.add(a);
+      parts.arms.push(a);
+    }
+    // арбалет в руке
+    const bow1 = box(0.06, 0.5, 0.06, 0x6a5038);
+    bow1.position.set(0.33, 1.02, 0.42);
+    bow1.rotation.x = Math.PI / 2.6;
+    const bow2 = box(0.4, 0.06, 0.06, 0x6a5038);
+    bow2.position.set(0.33, 1.1, 0.52);
+    g.add(bow1, bow2);
+    for (const x of [-0.12, 0.12]) {
+      const l = limb(0.18, 0.7, 0.18, 0x3a3f46);
+      l.position.set(x, 0.7, 0);
       g.add(l);
       parts.legs.push(l);
     }
@@ -173,6 +269,11 @@ export class Mob {
   private attackCd = 0;
   private arrowCd = 1 + Math.random();
   private hurtT = 0;
+  /** крипер: таймер фитиля (-1 — не запалён) */
+  fuse = -1;
+  private hissPlayed = false;
+  private jumpCd = 0;
+  private ambT = Math.random() * 6;
 
   constructor(kind: MobKind, x: number, y: number, z: number) {
     this.kind = kind;
@@ -199,6 +300,17 @@ export class Mob {
     return false;
   }
 
+  /** Есть ли стена в полуметре впереди по курсу */
+  private bodyBlockedAhead(world: World): boolean {
+    const p = this.group.position;
+    const fx = -Math.sin(this.yaw) * 0.6;
+    const fz = -Math.cos(this.yaw) * 0.6;
+    for (const yy of [0.2, this.def.h * 0.6]) {
+      if (this.solid(world, p.x + fx, p.y + yy, p.z + fz)) return true;
+    }
+    return false;
+  }
+
   update(
     dt: number,
     world: World,
@@ -220,6 +332,26 @@ export class Mob {
     let wantMove = false;
     let speed = def.speed;
 
+    this.jumpCd = Math.max(0, this.jumpCd - dt);
+
+    // крипер: фитиль
+    if (this.kind === "creeper") {
+      if (this.fuse >= 0) {
+        this.fuse += dt;
+        const b = 1 + Math.sin(this.fuse * 34) * 0.08;
+        this.group.scale.set(b, 1 + (this.fuse / 1.4) * 0.22, b);
+        if (this.fuse >= 1.4) {
+          ctx.explode(p.x, p.y + 0.7, p.z, 2.8);
+          ctx.sound("explode");
+          this.hp = 0;
+        }
+        this.vel.x = 0;
+        this.vel.z = 0;
+      } else {
+        this.group.scale.set(1, 1, 1);
+      }
+    }
+
     if (def.hostile && distP < 22) {
       const faceYaw = Math.atan2(-dxp, -dzp);
       if (this.kind === "zombie") {
@@ -230,23 +362,70 @@ export class Mob {
           this.vel.y = Math.max(this.vel.y, 3);
           ctx.damagePlayer(3);
         }
+      } else if (this.kind === "creeper") {
+        if (this.fuse < 0) {
+          this.yaw = faceYaw;
+          wantMove = distP > 1.9;
+          speed = def.speed * (distP < 7 ? 1.25 : 1);
+          if (distP < 2.3 && Math.abs(ctx.playerPos.y - p.y) < 2) {
+            this.fuse = 0;
+            this.hissPlayed = false;
+            ctx.sound("hiss");
+            this.hissPlayed = true;
+          }
+        } else if (distP > 5.5) {
+          // игрок сбежал — фитиль гаснет
+          this.fuse = -1;
+          this.group.scale.set(1, 1, 1);
+        }
+      } else if (this.kind === "spider") {
+        this.yaw = faceYaw;
+        wantMove = distP > 1.0;
+        // высокий прыжок через препятствия и на игрока
+        if (this.onGround && this.jumpCd <= 0 && (distP < 4 || this.bodyBlockedAhead(world))) {
+          this.vel.y = 8.6;
+          this.jumpCd = 0.9;
+          ctx.sound("spider");
+        }
+        if (distP < 1.4 && this.attackCd <= 0 && Math.abs(ctx.playerPos.y - p.y) < 1.6) {
+          this.attackCd = 0.85;
+          ctx.damagePlayer(2);
+        }
       } else {
-        // скелет держит дистанцию и стреляет
+        // скелет и разбойник держат дистанцию и стреляют
         if (distP > 11) { this.yaw = faceYaw; wantMove = true; }
         else if (distP < 4.5) { this.yaw = faceYaw + Math.PI; wantMove = true; }
         else this.yaw = faceYaw;
-        if (distP < 17 && this.arrowCd <= 0) {
-          this.arrowCd = 2.3 + Math.random() * 0.5;
+        const range = this.kind === "pillager" ? 19 : 17;
+        const reload = this.kind === "pillager" ? 1.7 : 2.3;
+        if (distP < range && this.arrowCd <= 0) {
+          this.arrowCd = reload + Math.random() * 0.5;
           const from = new THREE.Vector3(p.x, p.y + 1.5, p.z);
+          const spread = this.kind === "pillager" ? 0.35 : 0.6;
           const to = new THREE.Vector3(
-            ctx.playerPos.x + (Math.random() - 0.5) * 0.6,
+            ctx.playerPos.x + (Math.random() - 0.5) * spread,
             ctx.playerPos.y + 1.3,
-            ctx.playerPos.z + (Math.random() - 0.5) * 0.6,
+            ctx.playerPos.z + (Math.random() - 0.5) * spread,
           );
           shootArrow(from, to);
           ctx.sound("bow");
         }
       }
+    } else if (!def.hostile && this.kind === "villager") {
+      // житель: медленные прогулки, иногда «хмм», днём активнее
+      this.ambT -= dt;
+      if (this.ambT <= 0) {
+        this.ambT = 6 + Math.random() * 8;
+        ctx.sound("hmm");
+      }
+      this.wanderT -= dt;
+      if (this.wanderT <= 0) {
+        this.wanderT = 2.5 + Math.random() * 4;
+        this.wandering = Math.random() < 0.5;
+        this.yaw = Math.random() * Math.PI * 2;
+      }
+      wantMove = this.wandering;
+      speed = def.speed * 0.45;
     } else {
       this.wanderT -= dt;
       if (this.wanderT <= 0) {
@@ -336,7 +515,11 @@ interface ArrowEnt {
 
 const Z_AXIS = new THREE.Vector3(0, 0, 1);
 const PASSIVE_KINDS: MobKind[] = ["pig", "cow", "chicken", "sheep"];
+/** мирные, тяготеющие к деревням (спавним реже) */
+const VILLAGER_KINDS: MobKind[] = ["villager"];
 const HOSTILE_KINDS: MobKind[] = ["zombie", "skeleton"];
+/** ночная «экзотика»: криперы, пауки, разбойники */
+const NIGHT_KINDS: MobKind[] = ["creeper", "spider", "pillager"];
 
 export class MobManager {
   private scene: THREE.Scene;
@@ -390,18 +573,42 @@ export class MobManager {
 
   private trySpawn(world: World, ctx: MobCtx) {
     this.lastDaylight = ctx.daylight;
-    let passive = 0, hostile = 0;
-    for (const m of this.mobs) (m.def.hostile ? hostile++ : passive++);
+    let passive = 0, hostile = 0, villagers = 0;
+    for (const m of this.mobs) {
+      if (m.kind === "villager") villagers++;
+      else if (m.def.hostile) hostile++;
+      else passive++;
+    }
 
-    if (this.mobs.length > 26) return;
+    if (this.mobs.length > 30) return;
     const a = Math.random() * Math.PI * 2;
     const r = 16 + Math.random() * 18;
     const x = Math.floor(ctx.playerPos.x + Math.cos(a) * r);
     const z = Math.floor(ctx.playerPos.z + Math.sin(a) * r);
-    if (ctx.daylight < 0.35 && hostile < 7) {
-      if (this.trySpawnAt(world, x, z, HOSTILE_KINDS, true)) return;
+    const night = ctx.daylight < 0.35;
+    if (night && hostile < 9) {
+      // ночью 45% шанс «экзотики»: крипер / паук / разбойник
+      const exotic = Math.random() < 0.45;
+      if (this.trySpawnAt(world, x, z, exotic ? NIGHT_KINDS : HOSTILE_KINDS, true)) return;
+    }
+    // жители — только рядом с постройками: ищем доски/забор/булыжник в округе
+    if (villagers < 3 && Math.random() < 0.3 && this.nearStructure(world, x, z)) {
+      if (this.trySpawnAt(world, x, z, VILLAGER_KINDS, false)) return;
     }
     if (passive < 9) this.trySpawnAt(world, x, z, PASSIVE_KINDS, false);
+  }
+
+  /** Грубая проверка «похоже на деревню/аванпост»: искусственные блоки в радиусе */
+  private nearStructure(world: World, cx: number, cz: number): boolean {
+    for (let i = 0; i < 40; i++) {
+      const x = cx + Math.floor(Math.random() * 21) - 10;
+      const z = cz + Math.floor(Math.random() * 21) - 10;
+      const top = world.topSolid(x, z);
+      const id = world.get(x, top, z);
+      // доски, забор, булыжник, книги, верстак, печь — следы построек
+      if (id === PLANKS || id === FENCE || id === COBBLE || id === BOOKSHELF || id === CRAFTING_TABLE || id === FURNACE) return true;
+    }
+    return false;
   }
 
   /** Ближайший моб на луче (для удара) */

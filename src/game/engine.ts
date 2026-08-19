@@ -11,6 +11,7 @@ import { GameAudio } from "./audio";
 import {
   Inventory, matchRecipe, dropFor, CREATIVE_DEFAULT,
   breakTime, canHarvest, isTool, isFood, FOOD_VALUE, APPLE, itemIcon, isArmor, parseTool, ARMOR_POINTS, itemTitle,
+  SMELT, SMELT_TIME, FUEL_TIME, isFuel, STACK_MAX,
   type Slot, type Stack, type Tool,
 } from "./inventory";
 import type { InvSave, PlayerSave, RestoreData } from "./save";
@@ -45,6 +46,19 @@ export interface HotbarCell {
   maxDur?: number;
 }
 
+export interface FurnaceState {
+  x: number; y: number; z: number;
+  input: Slot;
+  fuel: Slot;
+  out: Slot;
+  /** оставшееся время горения топлива */
+  burn: number;
+  /** полное время горения текущей порции топлива */
+  burnMax: number;
+  /** прогресс плавки 0..SMELT_TIME */
+  progress: number;
+}
+
 export interface InvSnapshot {
   mode: GameMode;
   hotbar: Slot[];
@@ -58,6 +72,12 @@ export interface InvSnapshot {
   /** 0 шлем · 1 нагрудник · 2 поножи · 3 ботинки */
   armor: Slot[];
   armorPoints: number;
+  /** открытая печь (если есть) */
+  furnace?: {
+    input: Slot; fuel: Slot; out: Slot;
+    burn01: number; progress01: number;
+    active: boolean;
+  };
 }
 
 export interface EngineCallbacks {
@@ -70,6 +90,8 @@ export interface EngineCallbacks {
   /** игрок ткнул ПКМ по верстаку */
   onBench: () => void;
   onToast?: (s: string) => void;
+  /** игрок ткнул ПКМ по печи */
+  onFurnace: () => void;
 }
 
 interface Particle {
@@ -147,6 +169,13 @@ export class GameEngine {
   private hotbarIds: number[] = [...CREATIVE_DEFAULT];
   private gridSize: 2 | 3 = 2;
 
+  // печи: ключ "x,y,z"
+  private furnaces = new Map<string, FurnaceState>();
+  private openFurnaceKey: string | null = null;
+  private furnaceSndT = 0;
+  private furnaceGlowOn = false;
+  private furnaceGlowDirty = false;
+
   // режим выживания
   private health = MAX_HEALTH;
   private air = MAX_AIR;
@@ -160,6 +189,8 @@ export class GameEngine {
   private jumpBufferT = 0;
   private coyoteT = 0;
   private landDip = 0;
+  /** тряска камеры после взрыва */
+  private shakeT = 0;
 
   // вода
   private wasFeetInWater = false;
@@ -675,6 +706,168 @@ export class GameEngine {
       selected: this.slot,
       armor: this.inv.armor.map((s) => (s ? { ...s } : null)),
       armorPoints: this.armorPoints(),
+      furnace: this.furnaceSnap(),
+    });
+  }
+
+  private furnaceSnap(): InvSnapshot["furnace"] {
+    if (!this.openFurnaceKey) return undefined;
+    const f = this.furnaces.get(this.openFurnaceKey);
+    if (!f) return undefined;
+    return {
+      input: f.input ? { ...f.input } : null,
+      fuel: f.fuel ? { ...f.fuel } : null,
+      out: f.out ? { ...f.out } : null,
+      burn01: f.burnMax > 0 ? f.burn / f.burnMax : 0,
+      progress01: f.progress / SMELT_TIME,
+      active: f.burn > 0,
+    };
+  }
+
+  private furnaceAt(x: number, y: number, z: number): FurnaceState {
+    const key = `${x},${y},${z}`;
+    let f = this.furnaces.get(key);
+    if (!f) {
+      f = { x, y, z, input: null, fuel: null, out: null, burn: 0, burnMax: 0, progress: 0 };
+      this.furnaces.set(key, f);
+    }
+    return f;
+  }
+
+  /** Клик по слоту печи: 300 вход · 301 топливо · 302 выход */
+  furnaceClick(slotIdx: number, right: boolean) {
+    if (!this.openFurnaceKey) return;
+    const f = this.furnaces.get(this.openFurnaceKey);
+    if (!f) return;
+    const fields = { 300: "input", 301: "fuel", 302: "out" } as const;
+    const key = fields[slotIdx as 300 | 301 | 302];
+    if (!key) return;
+    if (key === "out") {
+      // из выхода только забирать
+      if (f.out) {
+        const left = this.inv.give(f.out.id, f.out.n);
+        if (left === 0) {
+          f.out = null;
+          this.audio.pickup();
+        }
+      }
+      this.emitInv();
+      this.setHandBlock();
+      return;
+    }
+    // обмен с курсором
+    const cur = this.inv.cursor;
+    const cell = f[key];
+    if (!cur) {
+      // забрать из печи (ПКМ — половину)
+      if (cell) {
+        const take = right ? Math.ceil(cell.n / 2) : cell.n;
+        this.inv.cursor = { id: cell.id, n: take };
+        cell.n -= take;
+        if (cell.n <= 0) f[key] = null;
+      }
+    } else {
+      if (key === "fuel" && !isFuel(cur.id)) {
+        this.audio.deny();
+        return;
+      }
+      if (key === "input" && !SMELT[cur.id] && !(cur.id in SMELT)) {
+        // кладём только то, что можно переплавить
+        this.audio.deny();
+        return;
+      }
+      if (cell && cell.id === cur.id) {
+        const space = STACK_MAX - cell.n;
+        const mv = Math.min(space, right ? 1 : cur.n);
+        cell.n += mv;
+        cur.n -= mv;
+        if (cur.n <= 0) this.inv.cursor = null;
+      } else if (!cell) {
+        f[key] = { ...cur };
+        this.inv.cursor = null;
+      } else {
+        // поменять местами
+        f[key] = { ...cur };
+        this.inv.cursor = { ...cell };
+      }
+    }
+    this.emitInv();
+    this.setHandBlock();
+  }
+
+  openFurnace(x: number, y: number, z: number) {
+    this.furnaceAt(x, y, z);
+    this.openFurnaceKey = `${x},${y},${z}`;
+    this.emitInv();
+  }
+
+  closeFurnace() {
+    this.openFurnaceKey = null;
+    this.emitInv();
+  }
+
+  /** Плавка во всех печах мира */
+  private updateFurnaces(dt: number) {
+    let anyBurning = false;
+    for (const f of this.furnaces.values()) {
+      const smeltable = f.input && SMELT[f.input.id];
+      // поджигаем топливо, если есть что плавить
+      if (f.burn <= 0 && smeltable && f.fuel && isFuel(f.fuel.id)) {
+        f.burnMax = FUEL_TIME[f.fuel.id];
+        f.burn = f.burnMax;
+        f.fuel.n -= 1;
+        if (f.fuel.n <= 0) f.fuel = null;
+        this.emitInv();
+      }
+      if (f.burn > 0) {
+        anyBurning = true;
+        f.burn -= dt;
+        if (smeltable) {
+          f.progress += dt;
+          if (f.progress >= SMELT_TIME) {
+            f.progress = 0;
+            const outId = SMELT[f.input!.id];
+            f.input!.n -= 1;
+            if (f.input!.n <= 0) f.input = null;
+            if (f.out && f.out.id === outId) f.out.n += 1;
+            else if (!f.out) f.out = { id: outId, n: 1 };
+            this.audio.craft();
+            this.emitInv();
+          }
+        } else {
+          f.progress = 0;
+        }
+        // дым и треск у горящей печи (только рядом с игроком)
+        const dx = f.x + 0.5 - this.pos.x, dy = f.y - this.pos.y, dz = f.z + 0.5 - this.pos.z;
+        if (dx * dx + dy * dy + dz * dz < 24 * 24) {
+          if (Math.random() < dt * 6) this.spawnSmoke(f.x + 0.5, f.y + 1.05, f.z + 0.5);
+          this.furnaceSndT -= dt;
+          if (this.furnaceSndT <= 0) {
+            this.furnaceSndT = 0.5 + Math.random() * 0.6;
+            this.audio.furnaceCrackle();
+          }
+        }
+      }
+    }
+    // горящая печь светится ярче (пересобираем чанк при смене состояния)
+    this.furnaceGlowDirty = anyBurning !== this.furnaceGlowOn;
+    if (this.furnaceGlowDirty) {
+      this.furnaceGlowOn = anyBurning;
+      for (const f of this.furnaces.values()) this.rebuildAt(f.x, f.z);
+    }
+  }
+
+  private spawnSmoke(x: number, y: number, z: number) {
+    if (this.particles.length >= MAX_PARTICLES) this.particles.shift();
+    this.particles.push({
+      x: x + (Math.random() - 0.5) * 0.2,
+      y,
+      z: z + (Math.random() - 0.5) * 0.2,
+      vx: (Math.random() - 0.5) * 0.3,
+      vy: 0.8 + Math.random() * 0.5,
+      vz: (Math.random() - 0.5) * 0.3,
+      life: 0, max: 1.4,
+      r: 0.55, g: 0.55, b: 0.58,
     });
   }
 
@@ -1036,6 +1229,13 @@ export class GameEngine {
       this.cb.onBench();
       return;
     }
+    // взаимодействие с печью
+    if (hit.id === FURNACE) {
+      this.swingT = 1;
+      this.openFurnace(hit.x, hit.y, hit.z);
+      this.cb.onFurnace();
+      return;
+    }
     // еда в руке — блок не ставим (поедание идёт удержанием ПКМ)
     if (this.config.mode === "survival") {
       const s = this.inv.hotbar[this.slot];
@@ -1369,6 +1569,60 @@ export class GameEngine {
     }
   }
 
+  /** Взрыв крипера: воронка, урон с затуханием, тряска камеры */
+  private explode(cx: number, cy: number, cz: number, r: number) {
+    const ri = Math.ceil(r);
+    for (let dx = -ri; dx <= ri; dx++)
+      for (let dy = -ri; dy <= ri; dy++)
+        for (let dz = -ri; dz <= ri; dz++) {
+          const d = Math.sqrt(dx * dx + dy * dy + dz * dz);
+          if (d > r) continue;
+          const x = Math.floor(cx + dx), y = Math.floor(cy + dy), z = Math.floor(cz + dz);
+          const id = this.world.get(x, y, z);
+          if (id === AIR) continue;
+          const def = BLOCKS[id];
+          if (def && def.breakable) this.world.set(x, y, z, AIR);
+        }
+    // пересобрать затронутые чанки
+    const ccx0 = Math.floor((cx - r) / CHUNK), ccx1 = Math.floor((cx + r) / CHUNK);
+    const ccz0 = Math.floor((cz - r) / CHUNK), ccz1 = Math.floor((cz + r) / CHUNK);
+    for (let a = ccx0; a <= ccx1; a++)
+      for (let b = ccz0; b <= ccz1; b++) this.rebuildChunk(a, b);
+
+    // серо-оранжевые клубы дыма
+    for (let i = 0; i < 42; i++) {
+      if (this.particles.length >= MAX_PARTICLES) this.particles.shift();
+      const a = Math.random() * Math.PI * 2;
+      const e = (Math.random() - 0.5) * Math.PI;
+      const sp = 2 + Math.random() * 5;
+      const grey = Math.random() < 0.55;
+      this.particles.push({
+        x: cx + (Math.random() - 0.5) * 0.8,
+        y: cy + (Math.random() - 0.5) * 0.8,
+        z: cz + (Math.random() - 0.5) * 0.8,
+        vx: Math.cos(a) * Math.cos(e) * sp,
+        vy: Math.sin(e) * sp + 2,
+        vz: Math.sin(a) * Math.cos(e) * sp,
+        life: 0, max: 0.6 + Math.random() * 0.7,
+        r: grey ? 0.5 : 1.0, g: grey ? 0.5 : 0.55, b: grey ? 0.5 : 0.2,
+      });
+    }
+
+    // урон игроку с затуханием и отбрасыванием
+    const dx = this.pos.x - cx, dy = this.pos.y + 0.9 - cy, dz = this.pos.z - cz;
+    const dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
+    if (dist < r + 4.5) {
+      const k = 1 - Math.min(1, dist / (r + 4.5));
+      this.damage(Math.ceil(2 + 16 * k), "mob");
+      const push = 9 * k + 2;
+      const dl = dist || 1;
+      this.vel.x += (dx / dl) * push;
+      this.vel.z += (dz / dl) * push;
+      this.vel.y = Math.max(this.vel.y, 5.5 * k + 1);
+    }
+    this.shakeT = 1;
+  }
+
   // ---------- физика ----------
   private collideAxis(axis: "x" | "y" | "z", delta: number) {
     if (delta === 0) return;
@@ -1661,6 +1915,7 @@ export class GameEngine {
     this.updatePlayer(dt);
     this.updateEating(dt);
     this.updateMining(dt);
+    this.updateFurnaces(dt);
     this.updateItems(dt);
     this.updateParticles(dt);
     this.updateSky(dt);
@@ -1680,8 +1935,13 @@ export class GameEngine {
       sound: (k) => {
         if (k === "hurt") this.audio.mobHurt();
         else if (k === "death") this.audio.mobDeath();
-        else this.audio.bow();
+        else if (k === "bow") this.audio.bow();
+        else if (k === "hiss") this.audio.creeperHiss();
+        else if (k === "explode") this.audio.explode();
+        else if (k === "hmm") this.audio.villagerHmm();
+        else this.audio.spiderHiss();
       },
+      explode: (x, y, z, r) => this.explode(x, y, z, r),
     });
 
     // камера (режимы + плавный зум)
@@ -1692,11 +1952,14 @@ export class GameEngine {
       this.camera.fov += (targetFov - this.camera.fov) * Math.min(1, 11 * dt);
       this.camera.updateProjectionMatrix();
     }
+    this.shakeT = Math.max(0, this.shakeT - dt * 1.8);
     const bobY = this.onGround ? Math.sin(this.bobPhase * 2) * 0.045 : 0;
-    const eyeX = this.pos.x;
-    const eyeY = this.pos.y + 1.62 + bobY - this.landDip * 0.1;
-    const eyeZ = this.pos.z;
-    const pitchR = this.pitch + Math.sin(this.recoilT * Math.PI) * 0.045 - this.landDip * 0.08;
+    const sh = this.shakeT * this.shakeT;
+    const eyeX = this.pos.x + (Math.random() - 0.5) * 0.28 * sh;
+    const eyeY = this.pos.y + 1.62 + bobY - this.landDip * 0.1 + (Math.random() - 0.5) * 0.22 * sh;
+    const eyeZ = this.pos.z + (Math.random() - 0.5) * 0.28 * sh;
+    const pitchR = this.pitch + Math.sin(this.recoilT * Math.PI) * 0.045 - this.landDip * 0.08
+      + (Math.random() - 0.5) * 0.05 * sh;
     const cp = Math.cos(pitchR);
     const dx = -Math.sin(this.yaw) * cp;
     const dy = Math.sin(pitchR);
