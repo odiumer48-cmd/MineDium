@@ -35,6 +35,8 @@ export const T = {
   craftTop: 28,
   craftSide: 29,
   furnaceFront: 30,
+  fence: 36,
+  rail: 37,
   birchLogSide: 31,
   birchLogTop: 32,
   spruceLeaves: 33,
@@ -478,6 +480,33 @@ function paintAtlas(): HTMLCanvasElement {
         const border = x === 0 || y === 0 || x === 15 || y === 15;
         if (border) px(T.cactusTop, x, y, 48 + v * 0.5, 96 + v * 0.5, 38 + v * 0.5);
         else px(T.cactusTop, x, y, 92 + v, 158 + v, 66 + v);
+      }
+  }
+  // 36 — забор (штакетник)
+  {
+    const rnd = mulberry32(401);
+    for (let y = 0; y < TILE; y++)
+      for (let x = 0; x < TILE; x++) {
+        const v = (rnd() - 0.5) * 14;
+        const post = (x >= 1 && x <= 3) || (x >= 12 && x <= 14);
+        const rail1 = y >= 3 && y <= 5;
+        const rail2 = y >= 10 && y <= 12;
+        if (post) px(T.fence, x, y, 140 + v, 108 + v, 62 + v);
+        else if (rail1 || rail2) px(T.fence, x, y, 158 + v, 124 + v, 72 + v);
+        else px(T.fence, x, y, 88 + v * 0.4, 68 + v * 0.4, 40 + v * 0.4);
+      }
+  }
+  // 37 — рельсы
+  {
+    const rnd = mulberry32(411);
+    for (let y = 0; y < TILE; y++)
+      for (let x = 0; x < TILE; x++) {
+        const v = (rnd() - 0.5) * 12;
+        const sleeper = y % 4 === 0 || y % 4 === 1;
+        const steel = x === 3 || x === 4 || x === 11 || x === 12;
+        if (steel) px(T.rail, x, y, 190 + v, 190 + v, 196 + v);
+        else if (sleeper) px(T.rail, x, y, 122 + v, 94 + v, 56 + v);
+        else px(T.rail, x, y, 104 + v * 0.5, 80 + v * 0.5, 48 + v * 0.5);
       }
   }
   return c;

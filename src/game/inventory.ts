@@ -1,7 +1,7 @@
 import {
   BLOCKS,
   BIRCH_LOG, BOOKSHELF, BRICK, CACTUS, CLAY, COAL, COBBLE, CRAFTING_TABLE, DIAMOND_ORE,
-  DIRT, FURNACE, GLASS, GLOWSTONE, GOLD_ORE, GRASS, GRAVEL, IRON_ORE, LEAVES, LOG,
+  DIRT, FENCE, FURNACE, GLASS, GLOWSTONE, GOLD_ORE, GRASS, GRAVEL, IRON_ORE, LEAVES, LOG,
   MOSSY_COBBLE, OBSIDIAN, PLANKS, SAND, SANDSTONE, SNOW, SPRUCE_LEAVES, STONE, STONE_BRICK,
   type BlockDef, type SoundKind,
 } from "./blocks";
@@ -23,12 +23,21 @@ export const APPLE = 201;
 export const PORK = 202;
 export const BEEF = 203;
 export const CHICKEN = 204;
+export const COOKED_PORK = 205;
+export const COOKED_BEEF = 206;
+export const COOKED_CHICKEN = 207;
+export const IRON_INGOT = 208;
+export const GOLD_INGOT = 209;
+export const DIAMOND = 210;
 
 export const FOOD_VALUE: Record<number, number> = {
   [APPLE]: 4,
-  [PORK]: 6,
-  [BEEF]: 8,
-  [CHICKEN]: 4,
+  [PORK]: 3,
+  [BEEF]: 3,
+  [CHICKEN]: 2,
+  [COOKED_PORK]: 8,
+  [COOKED_BEEF]: 8,
+  [COOKED_CHICKEN]: 6,
 };
 
 const FOOD_NAMES: Record<number, string> = {
@@ -36,9 +45,48 @@ const FOOD_NAMES: Record<number, string> = {
   [PORK]: "Свинина",
   [BEEF]: "Говядина",
   [CHICKEN]: "Курятина",
+  [COOKED_PORK]: "Жареная свинина",
+  [COOKED_BEEF]: "Жареная говядина",
+  [COOKED_CHICKEN]: "Жареная курятина",
 };
 
-export const isFood = (id: number) => id >= APPLE && id <= CHICKEN;
+export const isFood = (id: number) => id >= APPLE && id <= COOKED_CHICKEN;
+export const isMaterial = (id: number) => id >= IRON_INGOT && id <= DIAMOND;
+const MATERIAL_NAMES: Record<number, string> = {
+  [IRON_INGOT]: "Железный слиток",
+  [GOLD_INGOT]: "Золотой слиток",
+  [DIAMOND]: "Алмаз",
+};
+
+// ================= ПЛАВКА (печь) =================
+/** вход → выход */
+export const SMELT: Record<number, number> = {
+  [IRON_ORE]: IRON_INGOT,
+  [GOLD_ORE]: GOLD_INGOT,
+  [DIAMOND_ORE]: DIAMOND,
+  [SAND]: GLASS,
+  [COBBLE]: STONE,
+  [CLAY]: BRICK,
+  [PORK]: COOKED_PORK,
+  [BEEF]: COOKED_BEEF,
+  [CHICKEN]: COOKED_CHICKEN,
+};
+
+export const SMELT_LIST: { input: number; out: number }[] = Object.entries(SMELT).map(
+  ([k, v]) => ({ input: Number(k), out: v }),
+);
+
+/** топливо → секунд горения (1 предмет плавится 5 секунд) */
+export const FUEL_TIME: Record<number, number> = {
+  [COAL]: 40,
+  [LOG]: 15,
+  [BIRCH_LOG]: 15,
+  [PLANKS]: 7.5,
+  [CRAFTING_TABLE]: 15,
+  [BOOKSHELF]: 15,
+  [FENCE]: 7.5,
+};
+export const isFuel = (id: number) => id in FUEL_TIME;
 
 // ================= ИНСТРУМЕНТЫ =================
 export type ToolKind = "pickaxe" | "axe" | "shovel" | "sword";
@@ -122,16 +170,23 @@ export function breakTime(def: BlockDef, tool: Tool | null): number {
 // ================= ИКОНКИ И НАЗВАНИЯ =================
 export function itemIcon(id: number): string {
   if (isFood(id)) return getFoodIconDataURL(id - APPLE);
+  if (isMaterial(id)) return getToolIconDataURL(MATERIAL_ICON_KIND[id] as never, 0);
   const tool = parseTool(id);
   if (tool) return getToolIconDataURL(tool.kind, tool.tier);
   if (isArmor(id)) return getToolIconDataURL(ARMOR_ICON_KIND[id] as never, 0);
   return getTileDataURL(BLOCKS[id].tiles[2]);
 }
+const MATERIAL_ICON_KIND: Record<number, string> = {
+  [IRON_INGOT]: "ingot",
+  [GOLD_INGOT]: "goldIngot",
+  [DIAMOND]: "diamond",
+};
 const ARMOR_ICON_KIND: Record<number, string> = {
   1100: "helmet", 1101: "chest", 1102: "legs", 1103: "boots",
 };
 export function itemTitle(id: number): string {
   if (isFood(id)) return FOOD_NAMES[id] ?? "Еда";
+  if (isMaterial(id)) return MATERIAL_NAMES[id] ?? "Материал";
   const tool = parseTool(id);
   if (tool) {
     const base = TOOL_NAMES[tool.kind];

@@ -28,6 +28,8 @@ export const BOOKSHELF = 24;
 export const OBSIDIAN = 25;
 export const CRAFTING_TABLE = 26;
 export const FURNACE = 27;
+export const FENCE = 31;
+export const RAIL = 32;
 export const BIRCH_LOG = 28;
 export const SPRUCE_LEAVES = 29;
 export const CACTUS = 30;
@@ -85,6 +87,8 @@ export const BLOCKS: Record<number, BlockDef> = {
   [BIRCH_LOG]: { id: BIRCH_LOG, name: "Берёза", tiles: [T.birchLogTop, T.birchLogTop, T.birchLogSide], solid: true, opaque: true, breakable: true, sound: "wood", hardness: 1.6, minPick: 0 },
   [SPRUCE_LEAVES]: { id: SPRUCE_LEAVES, name: "Еловая листва", tiles: [T.spruceLeaves, T.spruceLeaves, T.spruceLeaves], solid: true, opaque: false, cutout: true, breakable: true, sound: "plant", hardness: 0.25, minPick: 0 },
   [CACTUS]: { id: CACTUS, name: "Кактус", tiles: [T.cactusTop, T.cactusTop, T.cactusSide], solid: true, opaque: true, breakable: true, sound: "soft", hardness: 0.5, minPick: 0 },
+  [FENCE]: { id: FENCE, name: "Забор", tiles: [T.fence, T.fence, T.fence], solid: true, opaque: true, breakable: true, sound: "wood", hardness: 1.2, minPick: 0 },
+  [RAIL]: { id: RAIL, name: "Рельсы", tiles: [T.rail, T.rail, T.rail], solid: false, opaque: false, transparent: true, breakable: true, sound: "hard", hardness: 0.4, minPick: 0 },
 };
 
 export type GameMode = "creative" | "survival";

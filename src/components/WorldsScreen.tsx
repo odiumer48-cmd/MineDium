@@ -69,7 +69,7 @@ export function WorldsScreen({ onBack, onNew, onOpen }: Props) {
                       </span>
                     </div>
                     <div className="text-white/55 text-[12.5px] mt-1.5 leading-snug">
-                      {typeName} · сид {String(w.seed)} · {formatSize(w.blocks)}
+                      {typeName} · сид {String(w.seed)} · {w.blocks ? formatSize(w.blocks) : `${w.edits.length} правок`}
                       <br />
                       <span className="text-white/40">изменён {formatDate(w.updated)}</span>
                     </div>

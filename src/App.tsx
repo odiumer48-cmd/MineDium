@@ -6,7 +6,7 @@ import { WorldCreateScreen } from "./components/WorldCreateScreen";
 import { WorldsScreen } from "./components/WorldsScreen";
 import { WORLD_TYPES, type WorldConfig } from "./game/blocks";
 import { T, getTileDataURL } from "./game/textures";
-import { decodeBlocks, getWorld, newWorldId, type RestoreData, type WorldRecord } from "./game/save";
+import { getWorld, newWorldId, type RestoreData, type WorldRecord } from "./game/save";
 
 type Screen = "title" | "create" | "worlds" | "loading" | "game" | "error";
 
@@ -87,20 +87,19 @@ export default function App() {
       record: rec,
     };
     setPending(p);
-    setDecoding(true);
-    setScreen("loading");
-    // декодируем блоки в следующем кадре, чтобы экран загрузки успел отрисоваться
-    requestAnimationFrame(() => {
-      try {
-        const blocks = decodeBlocks(rec.blocks);
-        const size: [number, number, number] = rec.sizes ?? [80, 48, 80];
-        setRestore({ blocks, player: rec.player, inv: rec.inv, size });
-        setDecoding(false);
-      } catch {
-        setGameError("Сохранение повреждено и не может быть прочитано.");
-        setScreen("error");
-      }
-    });
+    // миры v2 хранят правки поверх детерминированной генерации — грузим мгновенно
+    if (Array.isArray(rec.edits)) {
+      setRestore({ edits: rec.edits, player: rec.player, inv: rec.inv });
+      setDecoding(false);
+      setScreen("loading");
+      return;
+    }
+    // старые миры v1 (массив блоков) не совместимы с бесконечной генерацией
+    setDecoding(false);
+    setGameError(
+      "Этот мир сохранён в старом формате (до бесконечной генерации) и не может быть открыт. Создайте новый мир.",
+    );
+    setScreen("error");
   }, []);
 
   // даём экрану загрузки отрисоваться до тяжёлого конструктора движка

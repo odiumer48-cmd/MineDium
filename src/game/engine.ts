@@ -117,6 +117,13 @@ export class GameEngine {
   private world: World;
   private config: WorldConfig;
   private chunkMeshes = new Map<string, THREE.Mesh[]>();
+  /** чанки, для которых уже построены меши */
+  private builtChunks = new Set<string>();
+  private chunkQueue: { key: string; cx: number; cz: number; d: number }[] = [];
+  private queueT = 0;
+  private lastStreamX = 1e9;
+  private lastStreamZ = 1e9;
+  private poiT = 0;
   private matSolid: THREE.MeshBasicMaterial;
   private matCutout: THREE.MeshBasicMaterial;
   private matTrans: THREE.MeshBasicMaterial;
@@ -252,11 +259,10 @@ export class GameEngine {
     this.matCutout = new THREE.MeshBasicMaterial({ map: this.atlasTex, vertexColors: true, alphaTest: 0.5 });
     this.matTrans = new THREE.MeshBasicMaterial({ map: this.atlasTex, vertexColors: true, transparent: true, depthWrite: false, side: THREE.DoubleSide });
 
-    // мир: загрузка сохранения (его размер) или генерация нового (24×24 чанка)
-    const ws = restore?.size ?? [384, 48, 384];
-    this.world = new World(ws[0], ws[1], ws[2]);
+    // мир: бесконечный, чанки догружаются по мере исследования
+    this.world = new World(config.type, config.seed);
     if (restore) {
-      this.world.loadFrom(restore.blocks);
+      this.world.applyEdits(restore.edits ?? []);
       const p = restore.player;
       this.pos.set(p.x, p.y, p.z);
       this.spawnPos.copy(this.pos);
@@ -277,25 +283,28 @@ export class GameEngine {
       while (this.inv.armor.length < 4) this.inv.armor.push(null);
       if (config.mode === "creative" && iv.hotbarIds?.length) this.hotbarIds = iv.hotbarIds.slice(0, 9);
     } else {
-      this.world.generate(config.type, config.seed);
-      // спавн — сухое место рядом с центром
-      const c0 = Math.floor(this.world.sx / 2);
-      let sx = c0, sz = c0;
-      outer: for (let r = 0; r < 24; r++) {
+      // спавн — сухое место рядом с началом координат
+      let sx = 8, sz = 8;
+      outer: for (let r = 0; r < 48; r++) {
         for (let dx = -r; dx <= r; dx++) {
           for (let dz = -r; dz <= r; dz++) {
-            const x = c0 + dx, z = c0 + dz;
+            const x = 8 + dx, z = 8 + dz;
             const top = this.world.topSolid(x, z);
-            if (top > SEA_LEVEL && this.world.get(x, top, z) !== WATER) { sx = x; sz = z; break outer; }
+            if (top > SEA_LEVEL + 1) { sx = x; sz = z; break outer; }
           }
         }
       }
       this.spawnPos.set(sx + 0.5, this.world.topSolid(sx, sz) + 1.02, sz + 0.5);
       this.pos.copy(this.spawnPos);
     }
-    const ccx = this.world.sx / CHUNK;
-    const ccz = this.world.sz / CHUNK;
-    for (let cx = 0; cx < ccx; cx++) for (let cz = 0; cz < ccz; cz++) this.rebuildChunk(cx, cz);
+    // стартовые чанки вокруг игрока — синхронно, остальное дотянется стримингом
+    const pcx0 = Math.floor(this.pos.x / CHUNK);
+    const pcz0 = Math.floor(this.pos.z / CHUNK);
+    for (let dx = -3; dx <= 3; dx++)
+      for (let dz = -3; dz <= 3; dz++) {
+        this.rebuildChunk(pcx0 + dx, pcz0 + dz);
+        this.builtChunks.add((pcx0 + dx) + "," + (pcz0 + dz));
+      }
 
     // подсветка блока
     this.highlight = new THREE.LineSegments(
@@ -440,7 +449,7 @@ export class GameEngine {
       new THREE.MeshBasicMaterial({ map: this.cloudTex, transparent: true, opacity: 0.78, depthWrite: false, side: THREE.DoubleSide, fog: false }),
     );
     this.clouds.rotation.x = -Math.PI / 2;
-    this.clouds.position.set(this.world.sx / 2, 44, this.world.sz / 2);
+    this.clouds.position.set(0, 44, 0);
     this.scene.add(this.clouds);
   }
 
@@ -590,19 +599,64 @@ export class GameEngine {
   private rebuildAt(x: number, z: number) {
     const cx = x >> 4;
     const cz = z >> 4;
-    const ccx = this.world.sx / CHUNK;
-    const ccz = this.world.sz / CHUNK;
     for (let dx = -1; dx <= 1; dx++)
       for (let dz = -1; dz <= 1; dz++) {
-        const nx = cx + dx;
-        const nz = cz + dz;
-        if (nx >= 0 && nz >= 0 && nx < ccx && nz < ccz) this.rebuildChunk(nx, nz);
+        this.rebuildChunk(cx + dx, cz + dz);
       }
+  }
+
+  /** догрузка/выгрузка чанков вокруг игрока */
+  private updateStreaming(dt: number) {
+    const R = 6; // радиус прорисовки в чанках
+    const pcx = Math.floor(this.pos.x / CHUNK);
+    const pcz = Math.floor(this.pos.z / CHUNK);
+
+    // пересобираем очередь, когда игрок сместился на чанк или по таймеру
+    this.queueT -= dt;
+    if (pcx !== this.lastStreamX || pcz !== this.lastStreamZ || this.queueT <= 0) {
+      this.queueT = 0.5;
+      this.lastStreamX = pcx;
+      this.lastStreamZ = pcz;
+      const q: { key: string; cx: number; cz: number; d: number }[] = [];
+      for (let dx = -R; dx <= R; dx++)
+        for (let dz = -R; dz <= R; dz++) {
+          const cx = pcx + dx, cz = pcz + dz;
+          const key = cx + "," + cz;
+          if (this.builtChunks.has(key)) continue;
+          q.push({ key, cx, cz, d: dx * dx + dz * dz });
+        }
+      q.sort((a, b) => a.d - b.d);
+      this.chunkQueue = q;
+    }
+
+    // строим не больше 2 чанков за кадр, ближайшие первыми
+    let budget = 2;
+    while (budget > 0 && this.chunkQueue.length) {
+      const c = this.chunkQueue.shift()!;
+      if (this.builtChunks.has(c.key)) continue;
+      this.rebuildChunk(c.cx, c.cz);
+      this.builtChunks.add(c.key);
+      budget--;
+    }
+
+    // выгружаем дальнее
+    const unload = (R + 2) * (R + 2);
+    for (const key of this.builtChunks) {
+      const [cx, cz] = key.split(",").map(Number);
+      const dx = cx - pcx, dz = cz - pcz;
+      if (dx * dx + dz * dz > unload) {
+        const meshes = this.chunkMeshes.get(key);
+        if (meshes) {
+          for (const m of meshes) { this.scene.remove(m); m.geometry.dispose(); }
+          this.chunkMeshes.delete(key);
+        }
+        this.builtChunks.delete(key);
+      }
+    }
   }
 
   private setBlock(x: number, y: number, z: number, id: number) {
     this.world.set(x, y, z, id);
-    this.world.recomputeColumn(x, z);
     this.rebuildAt(x, z);
   }
 
@@ -994,7 +1048,7 @@ export class GameEngine {
     }
     this.swingT = 1;
     const { px, py, pz } = hit;
-    if (!this.world.inBounds(px, py, pz)) return;
+    if (py < 1 || py >= this.world.sy) return;
     const cur = this.world.get(px, py, pz);
     if (cur !== AIR && cur !== WATER) return;
     // не ставим твёрдый блок внутрь игрока
@@ -1429,10 +1483,6 @@ export class GameEngine {
     this.collideAxis("z", this.vel.z * dt);
     this.collideAxis("y", this.vel.y * dt);
 
-    // границы мира
-    this.pos.x = Math.max(0.31, Math.min(this.world.sx - 0.31, this.pos.x));
-    this.pos.z = Math.max(0.31, Math.min(this.world.sz - 0.31, this.pos.z));
-
     if (this.onGround && !wasGround && impactV < -8) {
       this.landDip = Math.min(1, -impactV / 26);
     }
@@ -1584,6 +1634,12 @@ export class GameEngine {
 
     this.cloudTex.offset.x += dt * 0.0035;
     this.cloudTex.offset.y += dt * 0.0012;
+    // облака следуют за игроком в бесконечном мире
+    this.clouds.position.set(
+      Math.floor(this.camera.position.x / 64) * 64,
+      44,
+      Math.floor(this.camera.position.z / 64) * 64,
+    );
   }
 
   // ---------- главный цикл ----------
@@ -1601,6 +1657,7 @@ export class GameEngine {
     this.elapsed += dt;
     this.hurtT = Math.max(0, this.hurtT - dt * 2.2);
 
+    this.updateStreaming(dt);
     this.updatePlayer(dt);
     this.updateEating(dt);
     this.updateMining(dt);
@@ -1731,10 +1788,9 @@ export class GameEngine {
   };
 
   /** Снимок мира и игрока для сохранения */
-  collectSave(): { blocks: Uint8Array; player: PlayerSave; inv: InvSave; sizes: [number, number, number] } {
+  collectSave(): { edits: [number, number, number, number][]; player: PlayerSave; inv: InvSave } {
     return {
-      blocks: this.world.data,
-      sizes: [this.world.sx, this.world.sy, this.world.sz],
+      edits: this.world.serializeEdits(),
       player: {
         x: this.pos.x, y: this.pos.y, z: this.pos.z,
         yaw: this.yaw, pitch: this.pitch,

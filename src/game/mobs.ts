@@ -362,7 +362,6 @@ export class MobManager {
   }
 
   private canStand(world: World, x: number, z: number): number {
-    if (x < 2 || z < 2 || x >= world.sx - 2 || z >= world.sz - 2) return -1;
     const top = world.topSolid(x, z);
     const under = world.get(x, top, z);
     if (under !== GRASS && under !== DIRT && under !== SAND && under !== SNOW) return -1;

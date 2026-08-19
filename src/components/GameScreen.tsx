@@ -65,10 +65,9 @@ export function GameScreen({ config, meta, restore, onError, onExit }: Props) {
           seed: config.seed,
           created: meta.created,
           updated: Date.now(),
-          blocks: encodeBlocks(s.blocks),
+          edits: s.edits,
           player: s.player,
           inv: s.inv,
-          sizes: s.sizes,
         });
         if (!silent) toastRef.current({ name: "Мир сохранён", key: Date.now() });
       } catch {
