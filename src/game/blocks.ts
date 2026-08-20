@@ -140,7 +140,21 @@ export interface WorldConfig {
   mode: GameMode;
   /** число или текст — текст хэшируется в зерно */
   seed: number | string;
+  /** дальность прорисовки/генерации в чанках (по умолчанию 8) */
+  renderDist?: number;
 }
+
+export const RENDER_DIST_OPTIONS = [
+  { v: 4, label: "Минимум" },
+  { v: 6, label: "Ближе" },
+  { v: 8, label: "Норма" },
+  { v: 10, label: "Дальше" },
+  { v: 12, label: "Даль" },
+  { v: 16, label: "Ультра" },
+] as const;
+
+export const clampRenderDist = (v: number | undefined): number =>
+  Math.max(3, Math.min(16, Math.round(v ?? 8)));
 
 export const WORLD_TYPES: { id: WorldType; name: string; desc: string }[] = [
   { id: "classic", name: "Классика", desc: "Все биомы, пещеры и руды — как положено" },

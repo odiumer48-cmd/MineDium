@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { CHUNK, SEA_LEVEL, World } from "./world";
 import {
   AIR, BLOCKS, CRAFTING_TABLE, DOOR_BOT, DOOR_BOT_O, DOOR_TOP, DOOR_TOP_O,
-  FURNACE, isDoor, LEAVES, SPRUCE_LEAVES, WATER,
+  FURNACE, isDoor, LEAVES, SPRUCE_LEAVES, WATER, clampRenderDist,
   type GameMode, type WorldConfig,
 } from "./blocks";
 import { MobManager } from "./mobs";
@@ -186,6 +186,8 @@ export class GameEngine {
   private queueT = 0;
   private lastStreamX = 1e9;
   private lastStreamZ = 1e9;
+  /** дальность прорисовки/генерации в чанках */
+  private renderDist = 8;
   private poiT = 0;
   private matSolid: THREE.MeshBasicMaterial;
   private matCutout: THREE.MeshBasicMaterial;
@@ -346,17 +348,19 @@ export class GameEngine {
     this.config = config;
     this.net = net ?? null;
     if (netName) this.netName = netName;
+    this.renderDist = clampRenderDist(config.renderDist);
     if (config.mode === "creative") this.flying = true;
 
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: "high-performance" });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.renderer.setSize(window.innerWidth, window.innerHeight);
 
-    this.camera = new THREE.PerspectiveCamera(74, window.innerWidth / window.innerHeight, 0.08, 520);
+    const viewFar = this.renderDist * 16 + 120;
+    this.camera = new THREE.PerspectiveCamera(74, window.innerWidth / window.innerHeight, 0.08, viewFar);
     this.camera.rotation.order = "YXZ";
     this.scene.add(this.camera);
     this.scene.background = new THREE.Color(SKY);
-    this.scene.fog = new THREE.Fog(SKY, 40, 128);
+    this.scene.fog = new THREE.Fog(SKY, viewFar * 0.4, viewFar * 0.78);
 
     this.atlasTex = new THREE.CanvasTexture(getAtlasCanvas());
     this.atlasTex.magFilter = THREE.NearestFilter;
@@ -733,7 +737,7 @@ export class GameEngine {
 
   /** догрузка/выгрузка чанков вокруг игрока */
   private updateStreaming(dt: number) {
-    const R = 6; // радиус прорисовки в чанках
+    const R = this.renderDist; // радиус прорисовки в чанках
     const pcx = Math.floor(this.pos.x / CHUNK);
     const pcz = Math.floor(this.pos.z / CHUNK);
 
@@ -784,6 +788,8 @@ export class GameEngine {
   private setBlock(x: number, y: number, z: number, id: number) {
     if (this.net?.open && !this.remoteApply) this.net.send({ t: "blk", x, y, z, id });
     this.world.set(x, y, z, id);
+    // блок заменил воду — забываем её уровень, чтобы не осталось «призрачной» высоты
+    if (id !== WATER) this.world.removeWaterLevel(x, y, z);
     this.rebuildAt(x, z);
   }
 
