@@ -32,6 +32,8 @@ export const CHICKEN = 204;
 export const COOKED_PORK = 205;
 export const COOKED_BEEF = 206;
 export const COOKED_CHICKEN = 207;
+export const FISH = 214;
+export const COOKED_FISH = 215;
 export const IRON_INGOT = 208;
 export const GOLD_INGOT = 209;
 export const DIAMOND = 210;
@@ -47,6 +49,8 @@ export const FOOD_VALUE: Record<number, number> = {
   [COOKED_PORK]: 8,
   [COOKED_BEEF]: 8,
   [COOKED_CHICKEN]: 6,
+  [FISH]: 3,
+  [COOKED_FISH]: 7,
 };
 
 const FOOD_NAMES: Record<number, string> = {
@@ -57,9 +61,12 @@ const FOOD_NAMES: Record<number, string> = {
   [COOKED_PORK]: "Жареная свинина",
   [COOKED_BEEF]: "Жареная говядина",
   [COOKED_CHICKEN]: "Жареная курятина",
+  [FISH]: "Сырая рыба",
+  [COOKED_FISH]: "Жареная рыба",
 };
 
-export const isFood = (id: number) => id >= APPLE && id <= COOKED_CHICKEN;
+export const isFood = (id: number) =>
+  (id >= APPLE && id <= COOKED_CHICKEN) || id === FISH || id === COOKED_FISH;
 export const isMaterial = (id: number) => id >= IRON_INGOT && id <= DIAMOND;
 export const isSpecial = (id: number) => id === FEATHER || id === ENDER_PEARL || id === ELYTRA;
 const MATERIAL_NAMES: Record<number, string> = {
@@ -87,6 +94,7 @@ export const SMELT: Record<number, number> = {
   [PORK]: COOKED_PORK,
   [BEEF]: COOKED_BEEF,
   [CHICKEN]: COOKED_CHICKEN,
+  [FISH]: COOKED_FISH,
 };
 
 /** Время плавки одной единицы, сек */

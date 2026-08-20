@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { CHUNK, World } from "./world";
-import { AIR, BLOCKS, FURNACE, GLOWSTONE } from "./blocks";
+import { AIR, BLOCKS, FURNACE, GLOWSTONE, WATER } from "./blocks";
 import { ATLAS_COLS, ATLAS_ROWS } from "./textures";
 
 interface Corner {
@@ -276,7 +276,12 @@ export function buildChunkMeshes(world: World, cx: number, cz: number): ChunkMes
             cornerShade[ci] = base * (def.transparent ? 1 : aoAt(x, y, z, face, face.corners[ci]));
           }
           const builder = def.transparent ? trans : def.cutout ? cutout : solid;
-          const bh = def.height ?? 1;
+          let bh = def.height ?? 1;
+          if (id === WATER) {
+            const lv = world.waterLevel(x, y, z);
+            // 8 = водопад (полная высота), 0 = исток 14/16, 1..7 = поток ступенями
+            bh = lv === 8 ? 1 : lv === 0 ? 0.875 : (8 - lv) / 8;
+          }
           builder.addFaceH(x, y, z, face, tile, cornerShade, bh);
         }
       }

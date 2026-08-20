@@ -798,6 +798,19 @@ export function getFoodIconDataURL(kind: number): string {
       }
     px(6, 7, "#c86050"); px(9, 9, "#c86050"); px(7, 11, "#c86050"); px(10, 7, "#c86050");
     px(8, 8, "#e0a090");
+  } else if (kind === 13 || kind === 14) {
+    // рыба (13 сырая, 14 жареная)
+    const body = kind === 13 ? "#5a86c8" : "#c89858";
+    const belly = kind === 13 ? "#9ab8e0" : "#e0c090";
+    const tail = kind === 13 ? "#4a70b0" : "#b08048";
+    for (let y = 6; y <= 11; y++)
+      for (let x = 4; x <= 12; x++) {
+        const d = Math.abs(y - 8.5);
+        if (d < 2.6 - Math.abs(x - 8) * 0.15) px(x, y, y >= 10 ? belly : body);
+      }
+    px(3, 7, tail); px(3, 8, tail); px(3, 9, tail); px(2, 6, tail); px(2, 10, tail);
+    px(12, 7, "#1a1a1a");
+    px(8, 5, tail); px(9, 5, tail);
   } else {
     // куриная ножка
     blob(9, 7, 4, "#c89858");

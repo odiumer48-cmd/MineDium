@@ -31,6 +31,8 @@ export interface WorldRecord {
   updated: number;
   /** v2: правки игрока поверх детерминированной генерации */
   edits: [number, number, number, number][];
+  /** уровни текущей воды [x, y, z, level] */
+  water?: [number, number, number, number][];
   player: PlayerSave;
   inv: InvSave;
   /** v1 (устаревшее): сжатый массив блоков конечного мира */
@@ -39,6 +41,7 @@ export interface WorldRecord {
 
 export interface RestoreData {
   edits: [number, number, number, number][];
+  water?: [number, number, number, number][];
   player: PlayerSave;
   inv: InvSave;
 }

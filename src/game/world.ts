@@ -479,6 +479,161 @@ export class World {
     this.blob(x, gh + h + 1, z, 1, LEAVES, w);
   }
 
+  // ---------- структуры ----------
+  private genStructures(cx: number, cz: number, w: (x: number, y: number, z: number, id: number) => void) {
+    const run = (N: number, margin: number, fn: (gx: number, gz: number) => void) => {
+      const gx0 = Math.floor((cx * 16 - margin) / N);
+      const gx1 = Math.floor((cx * 16 + 15 + margin) / N);
+      const gz0 = Math.floor((cz * 16 - margin) / N);
+      const gz1 = Math.floor((cz * 16 + 15 + margin) / N);
+      for (let gx = gx0; gx <= gx1; gx++)
+        for (let gz = gz0; gz <= gz1; gz++) fn(gx, gz);
+    };
+    run(192, 48, (gx, gz) => this.genVillage(gx, gz, 192, w));
+    run(288, 56, (gx, gz) => this.genOutpost(gx, gz, 288, w));
+    run(176, 96, (gx, gz) => this.genShaft(gx, gz, 176, w));
+  }
+
+  private genVillage(gx: number, gz: number, N: number, w: (x: number, y: number, z: number, id: number) => void) {
+    const salt = this.seed ^ 0x7711;
+    const r = hash2(gx, gz, salt);
+    if (r > 0.75) return;
+    const cxp = gx * N + 24 + Math.floor(hash2(gx, gz, salt ^ 1) * (N - 48));
+    const czp = gz * N + 24 + Math.floor(hash2(gx, gz, salt ^ 2) * (N - 48));
+    const cy = this.heightAt(cxp, czp);
+    if (cy <= SEA_LEVEL + 1) return;
+    const biome = this.biomeAt(cxp, czp);
+    if (biome === B_SNOWY) return;
+
+    const vr = mulberry32(hash2(gx, gz, salt ^ 3));
+    const houses = 3 + Math.floor(vr() * 3);
+    // центр: колодец
+    this.house(cxp, cy, czp, 3, 3, w, true);
+    for (let i = 0; i < houses; i++) {
+      const a = vr() * Math.PI * 2;
+      const d = 7 + vr() * 8;
+      const hx = Math.floor(cxp + Math.cos(a) * d);
+      const hz = Math.floor(czp + Math.sin(a) * d);
+      const hy = this.heightAt(hx, hz);
+      if (hy <= SEA_LEVEL + 1) continue;
+      const size = 3 + Math.floor(vr() * 2);
+      this.house(hx, hy, hz, size, size, w, false);
+    }
+    // фонари (светящийся камень на заборе)
+    for (let i = 0; i < 3; i++) {
+      const a = vr() * Math.PI * 2;
+      const d = 4 + vr() * 10;
+      const lx = Math.floor(cxp + Math.cos(a) * d);
+      const lz = Math.floor(czp + Math.sin(a) * d);
+      const ly = this.heightAt(lx, lz);
+      if (ly <= SEA_LEVEL) continue;
+      w(lx, ly + 1, lz, FENCE);
+      w(lx, ly + 2, lz, GLOWSTONE);
+    }
+  }
+
+  private house(x: number, y: number, z: number, sx: number, sz: number, w: (x: number, y: number, z: number, id: number) => void, well: boolean) {
+    const floor = y + 1;
+    if (well) {
+      for (let dx = -1; dx <= 1; dx++)
+        for (let dz = -1; dz <= 1; dz++) {
+          w(x + dx, floor - 1, z + dz, STONE);
+          if (Math.abs(dx) === 1 || Math.abs(dz) === 1) w(x + dx, floor, z + dz, STONE);
+          else w(x + dx, floor - 1, z + dz, WATER);
+        }
+      return;
+    }
+    const wall = PLANKS;
+    const roof = DARK_PLANKS;
+    for (let dx = 0; dx < sx; dx++) {
+      for (let dz = 0; dz < sz; dz++) {
+        const bx = x + dx, bz = z + dz;
+        const edge = dx === 0 || dz === 0 || dx === sx - 1 || dz === sz - 1;
+        w(bx, floor - 1, bz, STONE);
+        if (edge) {
+          const doorHere = dx === Math.floor(sx / 2) && dz === sz - 1;
+          if (doorHere) {
+            w(bx, floor, bz, DOOR_BOT);
+            w(bx, floor + 1, bz, DOOR_TOP);
+          } else {
+            w(bx, floor, bz, wall);
+            w(bx, floor + 1, bz, wall);
+          }
+        } else {
+          w(bx, floor, bz, AIR);
+          w(bx, floor + 1, bz, AIR);
+        }
+        w(bx, floor + 2, bz, roof);
+      }
+    }
+  }
+
+  private genOutpost(gx: number, gz: number, N: number, w: (x: number, y: number, z: number, id: number) => void) {
+    const salt = this.seed ^ 0x99aa;
+    const r = hash2(gx, gz, salt);
+    if (r > 0.5) return;
+    const cxp = gx * N + 24 + Math.floor(hash2(gx, gz, salt ^ 1) * (N - 48));
+    const czp = gz * N + 24 + Math.floor(hash2(gx, gz, salt ^ 2) * (N - 48));
+    const cy = this.heightAt(cxp, czp);
+    if (cy <= SEA_LEVEL + 1) return;
+    const floor = cy + 1;
+    // тёмная башня 5×5, 6 этажей
+    for (let dx = 0; dx < 5; dx++) {
+      for (let dz = 0; dz < 5; dz++) {
+        const edge = dx === 0 || dz === 0 || dx === 4 || dz === 4;
+        for (let dy = 0; dy <= 6; dy++) {
+          const bx = cxp + dx - 2, bz = czp + dz - 2;
+          if (dy === 0) w(bx, floor + dy, bz, DARK_PLANKS);
+          else if (dy === 6) w(bx, floor + dy, bz, DARK_PLANKS);
+          else if (edge) w(bx, floor + dy, bz, dx === 2 && dz === 4 && dy <= 1 ? AIR : DARK_PLANKS);
+          else w(bx, floor + dy, bz, AIR);
+        }
+      }
+    }
+    // флаг-фонарь наверху
+    w(cxp, floor + 7, czp, FENCE);
+    w(cxp, floor + 8, czp, GLOWSTONE);
+  }
+
+  private genShaft(gx: number, gz: number, N: number, w: (x: number, y: number, z: number, id: number) => void) {
+    const salt = this.seed ^ 0x5151;
+    const r = hash2(gx, gz, salt);
+    if (r > 0.8) return;
+    const cxp = gx * N + 24 + Math.floor(hash2(gx, gz, salt ^ 1) * (N - 48));
+    const czp = gz * N + 24 + Math.floor(hash2(gx, gz, salt ^ 2) * (N - 48));
+    const cy = this.heightAt(cxp, czp);
+    if (cy <= SEA_LEVEL + 2) return;
+    const sr = mulberry32(hash2(gx, gz, salt ^ 3));
+    // горизонтальный туннель с рельсами на глубине
+    const depth = 8 + Math.floor(sr() * 6);
+    const tunnelY = Math.max(3, cy - depth);
+    const len = 10 + Math.floor(sr() * 10);
+    const horiz = sr() < 0.5;
+    for (let i = 0; i < len; i++) {
+      const tx = horiz ? cxp + i : cxp;
+      const tz = horiz ? czp : czp + i;
+      for (let dy = 0; dy <= 2; dy++)
+        for (let dd = -1; dd <= 1; dd++) {
+          const bx = horiz ? tx : tx + dd;
+          const bz = horiz ? tz + dd : tz;
+          const cur = this.get(bx, tunnelY + dy, bz);
+          if (cur === BEDROCK) continue;
+          if (dy === 0) w(bx, tunnelY + dy, bz, RAIL);
+          else w(bx, tunnelY + dy, bz, AIR);
+        }
+      // опоры
+      if (i % 4 === 0) {
+        w(horiz ? tx : tx - 1, tunnelY + 1, horiz ? czp - 1 : tz, FENCE);
+        w(horiz ? tx : tx - 1, tunnelY + 2, horiz ? czp - 1 : tz, FENCE);
+      }
+    }
+    // вход-портал на поверхности
+    w(cxp, cy + 1, czp, AIR);
+    w(cxp, cy + 2, czp, AIR);
+    w(cxp - 1, cy + 1, czp, FENCE);
+    w(cxp + 1, cy + 1, czp, FENCE);
+  }
+
   private treeSpruce(x: number, gh: number, z: number, w: (x: number, y: number, z: number, id: number) => void) {
     const h = 6 + Math.floor(hash2(x, z, this.seed ^ 0x4d) * 3);
     for (let y = gh + 1; y <= gh + h; y++) w(x, y, z, LOG);

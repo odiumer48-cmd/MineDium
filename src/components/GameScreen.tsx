@@ -78,6 +78,7 @@ export function GameScreen({ config, meta, restore, net, netName, onError, onExi
           created: meta.created,
           updated: Date.now(),
           edits: s.edits,
+          water: s.water,
           player: s.player,
           inv: s.inv,
         });

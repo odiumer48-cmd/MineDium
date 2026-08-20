@@ -6,6 +6,7 @@ import {
   type GameMode, type WorldConfig,
 } from "./blocks";
 import { MobManager } from "./mobs";
+import { FishManager } from "./fish";
 import { buildChunkMeshes } from "./mesher";
 import { getAtlasCanvas, getCrackCanvas, getTileCanvas, sampleTileColors } from "./textures";
 import { GameAudio } from "./audio";
@@ -278,6 +279,7 @@ export class GameEngine {
 
   // мобы
   private mobMgr!: MobManager;
+  private fishMgr!: FishManager;
 
   // еда и голод
   private hunger = MAX_HUNGER;
@@ -369,6 +371,7 @@ export class GameEngine {
     this.world = new World(config.type, config.seed);
     if (restore) {
       this.world.applyEdits(restore.edits ?? []);
+      if (restore.water) this.world.loadWater(restore.water);
       const p = restore.player;
       this.pos.set(p.x, p.y, p.z);
       this.spawnPos.copy(this.pos);
@@ -456,6 +459,7 @@ export class GameEngine {
     // мобы
     this.mobMgr = new MobManager(this.scene);
     this.mobMgr.seed(this.world, this.pos);
+    this.fishMgr = new FishManager(this.scene);
 
     // события
     window.addEventListener("resize", this.onResize);
@@ -1257,56 +1261,66 @@ export class GameEngine {
    */
   private floodWater(sx: number, sy: number, sz: number) {
     if (this.world.get(sx, sy, sz) !== AIR) return;
-    const DIRS = [
-      [1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1],
-    ] as const;
-    const hasWater = (x: number, y: number, z: number) => {
-      for (const [dx, dy, dz] of DIRS) {
-        if (this.world.get(x + dx, y + dy, z + dz) === WATER) return true;
-      }
-      return false;
-    };
-    // если рядом вообще нет воды — ничего не делаем
-    if (!hasWater(sx, sy, sz)) return;
+    this.spreadWater(sx, sy, sz);
+  }
 
-    const MAX_FILL = 380;
-    const filled = new Set<string>();
-    const queue: [number, number, number][] = [];
+  /** Растекание воды: BFS с уровнями (исток 0, поток 1..7, водопад 8) */
+  private spreadWater(sx: number, sy: number, sz: number) {
+    const SIDE = [[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1]] as const;
     const key = (x: number, y: number, z: number) => x + "," + y + "," + z;
-    filled.add(key(sx, sy, sz));
-    queue.push([sx, sy, sz]);
-    let qi = 0;
-    while (qi < queue.length && filled.size < MAX_FILL) {
-      const [x, y, z] = queue[qi++];
-      for (const [dx, dy, dz] of DIRS) {
-        const nx = x + dx, ny = y + dy, nz = z + dz;
-        if (ny < 1 || ny >= this.world.sy) continue;
-        const k = key(nx, ny, nz);
-        if (filled.has(k)) continue;
-        if (this.world.get(nx, ny, nz) !== AIR) continue;
-        // вода доходит только до клеток, смежных с водой или уже затопленных
-        if (hasWater(nx, ny, nz)) {
-          filled.add(k);
-          queue.push([nx, ny, nz]);
-        }
+    let found = false;
+    let seedLv = 0;
+    for (const [dx, dy, dz] of [[...SIDE[0]], [...SIDE[1]], [...SIDE[2]], [...SIDE[3]], [0, 1, 0]] as [number, number, number][]) {
+      const nx = sx + dx, ny = sy + dy, nz = sz + dz;
+      if (this.world.get(nx, ny, nz) === WATER) {
+        found = true;
+        seedLv = Math.max(seedLv, this.world.waterLevel(nx, ny, nz));
       }
     }
+    if (!found) return;
 
-    if (filled.size === 0) return;
+    const MAX_FILL = 320;
+    const levels = new Map<string, number>();
+    const queue: [number, number, number, number][] = [];
     const dirty = new Set<string>();
-    for (const k of filled) {
-      const [x, y, z] = k.split(",").map(Number);
+    const place = (x: number, y: number, z: number, lv: number) => {
       this.world.set(x, y, z, WATER);
+      this.world.setWaterLevel(x, y, z, lv);
+      levels.set(key(x, y, z), lv);
       dirty.add((x >> 4) + "," + (z >> 4));
       if (this.net?.open && !this.remoteApply) this.net.send({ t: "blk", x, y, z, id: WATER });
+    };
+
+    const lv0 = Math.min(7, seedLv + 1);
+    place(sx, sy, sz, lv0);
+    queue.push([sx, sy, sz, lv0]);
+
+    let qi = 0;
+    while (qi < queue.length && levels.size < MAX_FILL) {
+      const [x, y, z, lv] = queue[qi++];
+      // вниз — водопад (полная высота, уровень не растёт)
+      const dy = y - 1;
+      if (dy >= 1 && this.world.get(x, dy, z) === AIR && !levels.has(key(x, dy, z))) {
+        place(x, dy, z, 8);
+        queue.push([x, dy, z, lv]);
+      }
+      if (lv >= 7) continue;
+      for (const [dx, , dz] of SIDE) {
+        const nx = x + dx, nz = z + dz;
+        if (this.world.get(nx, y, nz) !== AIR || levels.has(key(nx, y, nz))) continue;
+        place(nx, y, nz, lv + 1);
+        queue.push([nx, y, nz, lv + 1]);
+      }
     }
-    // пересобираем затронутые чанки (и соседей для непрерывности света)
+
     for (const k of dirty) {
       const [cx, cz] = k.split(",").map(Number);
       this.rebuildAt(cx << 4, cz << 4);
     }
     this.audio.waterIn();
   }
+
+
 
   /** Копание удержанием ЛКМ (только выживание) */
   private updateMining(dt: number) {
@@ -1330,6 +1344,22 @@ export class GameEngine {
             mob.group.position.y + mob.def.h * 0.6,
             mob.group.position.z,
           );
+        }
+        return;
+      }
+      // рыбки
+      const fish = this.fishMgr.hitTest(this.camera.position, dir, 3.8);
+      if (fish) {
+        this.setMining(null);
+        this.swingT = Math.max(this.swingT, 1);
+        this.recoilT = 1;
+        if (this.meleeCd <= 0) {
+          this.meleeCd = 0.35;
+          const tool = this.heldTool();
+          const dmg = tool && tool.kind === "sword" ? 3 : 1;
+          this.fishMgr.hurt(fish, dmg, this.pos);
+          this.audio.mobHurt();
+          this.spawnBlood(fish.group.position.x, fish.group.position.y, fish.group.position.z);
         }
         return;
       }
@@ -2287,6 +2317,18 @@ export class GameEngine {
       explode: (x, y, z, r) => this.explode(x, y, z, r),
     });
 
+    // рыбки
+    this.fishMgr.update(dt, this.world, {
+      playerPos: this.pos,
+      drop: (id, n, x, y, z) => {
+        for (let i = 0; i < n; i++) this.spawnItem(x, y, z, id);
+      },
+      sound: (k) => {
+        if (k === "hurt") this.audio.mobHurt();
+        else this.audio.mobDeath();
+      },
+    });
+
     // камера (режимы + плавный зум)
     this.recoilT = Math.max(0, this.recoilT - dt * 5);
     this.landDip = Math.max(0, this.landDip - dt * 3.2);
@@ -2394,9 +2436,10 @@ export class GameEngine {
   };
 
   /** Снимок мира и игрока для сохранения */
-  collectSave(): { edits: [number, number, number, number][]; player: PlayerSave; inv: InvSave } {
+  collectSave(): { edits: [number, number, number, number][]; water: [number, number, number, number][]; player: PlayerSave; inv: InvSave } {
     return {
       edits: this.world.serializeEdits(),
+      water: this.world.serializeWater(),
       player: {
         x: this.pos.x, y: this.pos.y, z: this.pos.z,
         yaw: this.yaw, pitch: this.pitch,
@@ -2563,6 +2606,7 @@ export class GameEngine {
     for (const t of this.handTextures.values()) t.dispose();
     for (const t of this.handFoodTexs.values()) t.dispose();
     this.mobMgr.dispose();
+    this.fishMgr.dispose();
     this.scene.traverse((o) => {
       const m = o as THREE.Mesh;
       if (m.geometry) m.geometry.dispose();
