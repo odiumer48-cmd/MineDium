@@ -284,8 +284,9 @@ export class GameEngine {
   private pGeo: THREE.BufferGeometry;
   private pPos: Float32Array;
   private pCol: Float32Array;
-  private clouds!: THREE.Mesh;
-  private cloudTex!: THREE.Texture;
+  private clouds!: THREE.Group;
+  private cloudMat!: THREE.MeshBasicMaterial;
+  private cloudPuffs: { mesh: THREE.Mesh; vx: number; vz: number }[] = [];
   private sun!: THREE.Mesh;
   private moon!: THREE.Mesh;
   private stars!: THREE.Points;
@@ -541,31 +542,25 @@ export class GameEngine {
     this.stars.frustumCulled = false;
     this.scene.add(this.stars);
 
-    // облака
-    const cc = document.createElement("canvas");
-    cc.width = cc.height = 128;
-    const cctx = cc.getContext("2d")!;
-    cctx.clearRect(0, 0, 128, 128);
+    // облака — объёмные «подушки» из коробок, высоко над миром (как в оригинале)
+    this.clouds = new THREE.Group();
+    const cloudMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff, transparent: true, opacity: 0.82, depthWrite: false, fog: false,
+    });
+    this.cloudMat = cloudMat;
     const rnd = (() => { let s = 7; return () => { s = (s * 16807) % 2147483647; return s / 2147483647; }; })();
-    cctx.fillStyle = "#ffffff";
-    for (let i = 0; i < 42; i++) {
-      const w = 10 + Math.floor(rnd() * 26);
-      const h = 6 + Math.floor(rnd() * 12);
-      cctx.globalAlpha = 0.85 + rnd() * 0.15;
-      cctx.fillRect(Math.floor(rnd() * 128), Math.floor(rnd() * 128), w, h);
+    for (let i = 0; i < 36; i++) {
+      const w = 10 + rnd() * 22;
+      const d = 8 + rnd() * 18;
+      const h = 2.5 + rnd() * 2.5;
+      const puff = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), cloudMat);
+      const a = rnd() * Math.PI * 2;
+      const r = 30 + rnd() * 230;
+      puff.position.set(Math.cos(a) * r, 58 + rnd() * 10, Math.sin(a) * r);
+      puff.rotation.y = rnd() * Math.PI;
+      this.clouds.add(puff);
+      this.cloudPuffs.push({ mesh: puff, vx: 1.1 + rnd() * 1.3, vz: 0.2 + rnd() * 0.5 });
     }
-    this.cloudTex = new THREE.CanvasTexture(cc);
-    this.cloudTex.magFilter = THREE.NearestFilter;
-    this.cloudTex.minFilter = THREE.NearestFilter;
-    this.cloudTex.wrapS = this.cloudTex.wrapT = THREE.RepeatWrapping;
-    this.cloudTex.repeat.set(6, 6);
-    this.cloudTex.colorSpace = THREE.SRGBColorSpace;
-    this.clouds = new THREE.Mesh(
-      new THREE.PlaneGeometry(620, 620),
-      new THREE.MeshBasicMaterial({ map: this.cloudTex, transparent: true, opacity: 0.78, depthWrite: false, side: THREE.DoubleSide, fog: false }),
-    );
-    this.clouds.rotation.x = -Math.PI / 2;
-    this.clouds.position.set(0, 44, 0);
     this.scene.add(this.clouds);
   }
 
@@ -1129,6 +1124,7 @@ export class GameEngine {
       this.cb.onToast?.(`Камера: ${CAM_MODE_NAMES[this.camMode]}`);
     }
     if (e.code === "KeyC") this.zoomHeld = true;
+    if (e.code === "KeyQ" && !e.repeat) this.dropHeld();
     if (e.code === "KeyM") {
       const on = this.audio.toggleMusic();
       this.cb.onToast?.(on ? "Музыка: вкл" : "Музыка: выкл");
@@ -1195,6 +1191,7 @@ export class GameEngine {
     const def = BLOCKS[hit.id];
     if (!def || !def.breakable) return;
     this.setBlock(hit.x, hit.y, hit.z, AIR);
+    this.floodWater(hit.x, hit.y, hit.z);
     this.spawnBurst(hit.x + 0.5, hit.y + 0.5, hit.z + 0.5, def.tiles[2]);
     this.audio.breakSound(def.sound);
   }
@@ -1223,6 +1220,7 @@ export class GameEngine {
   private finishBreak(hit: { x: number; y: number; z: number; id: number }) {
     const def = BLOCKS[hit.id];
     this.setBlock(hit.x, hit.y, hit.z, AIR);
+    this.floodWater(hit.x, hit.y, hit.z);
     this.spawnBurst(hit.x + 0.5, hit.y + 0.5, hit.z + 0.5, def.tiles[2]);
     this.audio.breakSound(def.sound);
     this.swingT = 1;
@@ -1240,6 +1238,63 @@ export class GameEngine {
         this.cb.onToast?.("Нужна кирка — блок рассыпался");
       }
     }
+  }
+
+  /**
+   * Физика воды как в оригинале: если сломать блок рядом с водой,
+   * она затекает в освободившийся карман (BFS по связанному воздуху).
+   */
+  private floodWater(sx: number, sy: number, sz: number) {
+    if (this.world.get(sx, sy, sz) !== AIR) return;
+    const DIRS = [
+      [1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1],
+    ] as const;
+    const hasWater = (x: number, y: number, z: number) => {
+      for (const [dx, dy, dz] of DIRS) {
+        if (this.world.get(x + dx, y + dy, z + dz) === WATER) return true;
+      }
+      return false;
+    };
+    // если рядом вообще нет воды — ничего не делаем
+    if (!hasWater(sx, sy, sz)) return;
+
+    const MAX_FILL = 380;
+    const filled = new Set<string>();
+    const queue: [number, number, number][] = [];
+    const key = (x: number, y: number, z: number) => x + "," + y + "," + z;
+    filled.add(key(sx, sy, sz));
+    queue.push([sx, sy, sz]);
+    let qi = 0;
+    while (qi < queue.length && filled.size < MAX_FILL) {
+      const [x, y, z] = queue[qi++];
+      for (const [dx, dy, dz] of DIRS) {
+        const nx = x + dx, ny = y + dy, nz = z + dz;
+        if (ny < 1 || ny >= this.world.sy) continue;
+        const k = key(nx, ny, nz);
+        if (filled.has(k)) continue;
+        if (this.world.get(nx, ny, nz) !== AIR) continue;
+        // вода доходит только до клеток, смежных с водой или уже затопленных
+        if (hasWater(nx, ny, nz)) {
+          filled.add(k);
+          queue.push([nx, ny, nz]);
+        }
+      }
+    }
+
+    if (filled.size === 0) return;
+    const dirty = new Set<string>();
+    for (const k of filled) {
+      const [x, y, z] = k.split(",").map(Number);
+      this.world.set(x, y, z, WATER);
+      dirty.add((x >> 4) + "," + (z >> 4));
+      if (this.net?.open && !this.remoteApply) this.net.send({ t: "blk", x, y, z, id: WATER });
+    }
+    // пересобираем затронутые чанки (и соседей для непрерывности света)
+    for (const k of dirty) {
+      const [cx, cz] = k.split(",").map(Number);
+      this.rebuildAt(cx << 4, cz << 4);
+    }
+    this.audio.waterIn();
   }
 
   /** Копание удержанием ЛКМ (только выживание) */
@@ -1418,6 +1473,37 @@ export class GameEngine {
       this.itemMats.set(id, m);
     }
     return m;
+  }
+
+  /** Выбросить предмет из руки (Q) */
+  private dropHeld() {
+    if (this.paused || this.dead) return;
+    let id: number;
+    if (this.config.mode === "creative") {
+      id = this.hotbarIds[this.slot];
+      if (!BLOCKS[id]) return;
+    } else {
+      const s = this.inv.hotbar[this.slot];
+      if (!s) return;
+      id = s.id;
+      // из стака берём один предмет, одиночный предмет выбрасываем целиком
+      if (s.n > 1) s.n--;
+      else this.inv.hotbar[this.slot] = null;
+      this.emitInv();
+      this.setHandBlock();
+    }
+    this.swingT = 1;
+    this.audio.throwItem();
+    const dir = this.camera.getWorldDirection(new THREE.Vector3());
+    const px = this.pos.x + dir.x * 0.7;
+    const py = this.pos.y + 1.45 + dir.y * 0.7;
+    const pz = this.pos.z + dir.z * 0.7;
+    this.spawnItem(px, py, pz, id);
+    const it = this.items[this.items.length - 1];
+    it.vx = dir.x * 6 + (Math.random() - 0.5) * 0.8;
+    it.vy = dir.y * 6 + 2.4;
+    it.vz = dir.z * 6 + (Math.random() - 0.5) * 0.8;
+    it.age = -0.9; // не подбирать сразу обратно
   }
 
   private spawnItem(x: number, y: number, z: number, id: number) {
@@ -1972,10 +2058,19 @@ export class GameEngine {
     this.matTrans.color.copy(this.matTint);
 
     // облака ночью темнее
-    (this.clouds.material as THREE.MeshBasicMaterial).opacity = 0.35 + 0.43 * dl;
+    this.cloudMat.opacity = 0.35 + 0.43 * dl;
 
-    this.cloudTex.offset.x += dt * 0.0035;
-    this.cloudTex.offset.y += dt * 0.0012;
+    // дрейф облаков (позиции локальные относительно группы, которая следует за игроком)
+    for (const p of this.cloudPuffs) {
+      p.mesh.position.x += p.vx * dt;
+      p.mesh.position.z += p.vz * dt;
+      const r = Math.hypot(p.mesh.position.x, p.mesh.position.z);
+      if (r > 262) {
+        const a = Math.atan2(p.mesh.position.z, p.mesh.position.x) + Math.PI + (Math.random() - 0.5) * 0.6;
+        p.mesh.position.x = Math.cos(a) * 250;
+        p.mesh.position.z = Math.sin(a) * 250;
+      }
+    }
     // облака следуют за игроком в бесконечном мире
     this.clouds.position.set(
       Math.floor(this.camera.position.x / 64) * 64,

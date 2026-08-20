@@ -159,7 +159,15 @@ export function GameScreen({ config, meta, restore, net, netName, onError, onExi
           engineRef.current?.setTyping(false);
         } else setPaused(true);
       }
-      if (e.code === "Enter" && !e.repeat && netRef.current && !invRef.current && !chatOpenRef.current) {
+      // чат: Enter или "/" (как в оригинале)
+      if (
+        (e.code === "Enter" || e.code === "Slash") &&
+        !e.repeat &&
+        netRef.current &&
+        !invRef.current &&
+        !chatOpenRef.current
+      ) {
+        if (e.code === "Slash") e.preventDefault(); // Firefox: быстрый поиск
         setChatOpen(true);
         engineRef.current?.setTyping(true);
       }
@@ -291,7 +299,7 @@ export function GameScreen({ config, meta, restore, net, netName, onError, onExi
           ) : (
             !inv && !paused && !deathCause && peerName && (
               <div className="fixed right-3 bottom-[80px] z-20 font-body text-[13px] text-white/65 mc-shadow pointer-events-none">
-                Enter — чат с {peerName}
+                / или Enter — чат с {peerName}
               </div>
             )
           )}

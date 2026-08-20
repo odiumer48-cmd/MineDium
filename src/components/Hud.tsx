@@ -106,7 +106,7 @@ export function Hud({ hud, hotbar, selected, toast }: Props) {
 
       {/* отладочная строка */}
       <div className="absolute top-2 left-3 font-body text-[14px] md:text-[15px] text-white/90 mc-shadow leading-snug">
-        Minecraft Classic 0.0.14a (web)
+        MineDium 0.0.23a (web)
         <br />
         FPS: {hud.fps} · XYZ: {hud.x} / {hud.y} / {hud.z}
         <br />

@@ -480,15 +480,16 @@ export class World {
       for (let gx = gx0; gx <= gx1; gx++)
         for (let gz = gz0; gz <= gz1; gz++) fn(gx, gz);
     };
-    run(320, 48, (gx, gz) => this.genVillage(gx, gz, 320, w));
-    run(448, 56, (gx, gz) => this.genOutpost(gx, gz, 448, w));
-    run(256, 96, (gx, gz) => this.genShaft(gx, gz, 256, w));
+    // структуры встречаются заметно чаще: ячейки мельче, шанс выше
+    run(208, 48, (gx, gz) => this.genVillage(gx, gz, 208, w));
+    run(288, 56, (gx, gz) => this.genOutpost(gx, gz, 288, w));
+    run(176, 96, (gx, gz) => this.genShaft(gx, gz, 176, w));
   }
 
   private genVillage(gx: number, gz: number, N: number, w: (x: number, y: number, z: number, id: number) => void) {
     const salt = this.seed ^ 0x7711;
     const r = hash2(gx, gz, salt);
-    if (r > 0.55) return;
+    if (r > 0.75) return; // деревня в 75% ячеек
     const cxp = gx * N + 32 + Math.floor(hash2(gx, gz, salt ^ 1) * (N - 64));
     const czp = gz * N + 32 + Math.floor(hash2(gx, gz, salt ^ 2) * (N - 64));
     const cy = this.heightAt(cxp, czp);
@@ -554,7 +555,7 @@ export class World {
   private genOutpost(gx: number, gz: number, N: number, w: (x: number, y: number, z: number, id: number) => void) {
     const salt = this.seed ^ 0x99aa;
     const r = hash2(gx, gz, salt);
-    if (r > 0.3) return;
+    if (r > 0.5) return; // аванпост в 50% ячеек
     const cxp = gx * N + 40 + Math.floor(hash2(gx, gz, salt ^ 1) * (N - 80));
     const czp = gz * N + 40 + Math.floor(hash2(gx, gz, salt ^ 2) * (N - 80));
     const cy = this.heightAt(cxp, czp);
@@ -592,7 +593,7 @@ export class World {
   private genShaft(gx: number, gz: number, N: number, w: (x: number, y: number, z: number, id: number) => void) {
     const salt = this.seed ^ 0x5151;
     const r = hash2(gx, gz, salt);
-    if (r > 0.62) return;
+    if (r > 0.8) return; // шахта в 80% ячеек
     const rnd = mulberry32(hash2(gx, gz, salt ^ 7));
     const sx = gx * N + 24 + Math.floor(rnd() * (N - 48));
     const sz = gz * N + 24 + Math.floor(rnd() * (N - 48));
