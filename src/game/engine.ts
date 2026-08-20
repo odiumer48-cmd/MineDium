@@ -1,7 +1,8 @@
 import * as THREE from "three";
 import { CHUNK, SEA_LEVEL, World } from "./world";
 import {
-  AIR, BLOCKS, CRAFTING_TABLE, FURNACE, LEAVES, SPRUCE_LEAVES, WATER,
+  AIR, BLOCKS, CRAFTING_TABLE, DOOR_BOT, DOOR_BOT_O, DOOR_TOP, DOOR_TOP_O,
+  FURNACE, isDoor, LEAVES, SPRUCE_LEAVES, WATER,
   type GameMode, type WorldConfig,
 } from "./blocks";
 import { MobManager } from "./mobs";
@@ -11,7 +12,7 @@ import { GameAudio } from "./audio";
 import {
   Inventory, matchRecipe, dropFor, CREATIVE_DEFAULT,
   breakTime, canHarvest, isTool, isFood, FOOD_VALUE, APPLE, itemIcon, isArmor, parseTool, ARMOR_POINTS, itemTitle,
-  SMELT, SMELT_TIME, FUEL_TIME, isFuel, STACK_MAX,
+  SMELT, SMELT_TIME, FUEL_TIME, isFuel, STACK_MAX, ENDER_PEARL, ELYTRA,
   type Slot, type Stack, type Tool,
 } from "./inventory";
 import type { InvSave, PlayerSave, RestoreData } from "./save";
@@ -264,6 +265,16 @@ export class GameEngine {
   private zoomHeld = false;
   private playerModel!: THREE.Group;
   private playerParts!: { legs: THREE.Object3D[]; arms: THREE.Object3D[] };
+  private playerElytra: THREE.Object3D | null = null;
+  private gliding = false;
+
+  // эндер-жемчуг
+  private pearls: { mesh: THREE.Mesh; vel: THREE.Vector3; life: number }[] = [];
+  private pearlGeo = new THREE.BoxGeometry(0.28, 0.28, 0.28);
+  private pearlMat = new THREE.MeshBasicMaterial({ color: 0x9a5fd6 });
+
+  // скин игрока
+  private skinCanvas: HTMLCanvasElement | null = null;
 
   // мобы
   private mobMgr!: MobManager;
@@ -1379,6 +1390,12 @@ export class GameEngine {
       this.cb.onFurnace();
       return;
     }
+    // клик по двери — открыть/закрыть
+    if (isDoor(hit.id)) {
+      this.swingT = 1;
+      this.toggleDoor(hit.x, hit.y, hit.z, hit.id);
+      return;
+    }
     // еда в руке — блок не ставим (поедание идёт удержанием ПКМ)
     if (this.config.mode === "survival") {
       const s = this.inv.hotbar[this.slot];
@@ -1389,11 +1406,28 @@ export class GameEngine {
       this.audio.deny();
       return;
     }
+    // эндер-жемчуг в руке — бросок вместо установки блока
+    if (id === ENDER_PEARL) {
+      this.throwPearl();
+      return;
+    }
     this.swingT = 1;
     const { px, py, pz } = hit;
     if (py < 1 || py >= this.world.sy) return;
     const cur = this.world.get(px, py, pz);
     if (cur !== AIR && cur !== WATER) return;
+
+    // дверь занимает две клетки по вертикали
+    if (id === DOOR_BOT) {
+      if (py + 1 >= this.world.sy) return;
+      const above = this.world.get(px, py + 1, pz);
+      if (above !== AIR && above !== WATER) { this.audio.deny(); return; }
+      this.setBlock(px, py, pz, DOOR_BOT);
+      this.setBlock(px, py + 1, pz, DOOR_TOP);
+      this.audio.place();
+      if (this.config.mode === "survival") { this.inv.consumeHotbar(this.slot); this.emitInv(); this.setHandBlock(); }
+      return;
+    }
     // не ставим твёрдый блок внутрь игрока
     const minX = this.pos.x - 0.3, maxX = this.pos.x + 0.3;
     const minY = this.pos.y, maxY = this.pos.y + 1.8;
@@ -1407,6 +1441,85 @@ export class GameEngine {
       this.inv.consumeHotbar(this.slot);
       this.emitInv();
       this.setHandBlock();
+    }
+  }
+
+  // ---------- двери ----------
+  private toggleDoor(x: number, y: number, z: number, id: number) {
+    let by = y;
+    if (id === DOOR_TOP || id === DOOR_TOP_O) by = y - 1;
+    const bot = this.world.get(x, by, z);
+    const closed = bot === DOOR_BOT;
+    this.setBlock(x, by, z, closed ? DOOR_BOT_O : DOOR_BOT);
+    this.setBlock(x, by + 1, z, closed ? DOOR_TOP_O : DOOR_TOP);
+    this.audio.place();
+  }
+
+  // ---------- элитры ----------
+  private wearingElytra(): boolean {
+    if (this.config.mode === "creative") return false;
+    const chest = this.inv.armor[1];
+    return !!chest && chest.id === ELYTRA && (chest.dur ?? 1) > 0;
+  }
+
+  // ---------- эндер-жемчуг ----------
+  private throwPearl() {
+    if (this.dead || this.paused) return;
+    const dir = this.camera.getWorldDirection(new THREE.Vector3());
+    const mesh = new THREE.Mesh(this.pearlGeo, this.pearlMat);
+    mesh.position.copy(this.camera.position).addScaledVector(dir, 0.6);
+    this.scene.add(mesh);
+    const vel = dir.clone().multiplyScalar(22);
+    vel.y += 3.5;
+    this.pearls.push({ mesh, vel, life: 4 });
+    this.audio.bow();
+    this.swingT = 1;
+    if (this.config.mode === "survival") {
+      const s = this.inv.hotbar[this.slot];
+      if (s && s.id === ENDER_PEARL) {
+        s.n -= 1;
+        if (s.n <= 0) this.inv.hotbar[this.slot] = null;
+        this.emitInv();
+        this.setHandBlock();
+      }
+    }
+  }
+
+  /** Верхняя поверхность под точкой (для телепорта жемчугом) */
+  private surfaceY(x: number, z: number, fromY: number): number {
+    const fxx = Math.floor(x), fzz = Math.floor(z);
+    for (let y = Math.min(this.world.sy - 1, Math.floor(fromY) + 1); y >= 0; y--) {
+      const h = this.bh(fxx, y, fzz);
+      if (h > 0) return y + h;
+    }
+    return Math.max(1, fromY);
+  }
+
+  private updatePearls(dt: number) {
+    for (let i = this.pearls.length - 1; i >= 0; i--) {
+      const p = this.pearls[i];
+      p.vel.y -= 16 * dt;
+      p.mesh.position.addScaledVector(p.vel, dt);
+      p.mesh.rotation.y += dt * 9;
+      p.mesh.rotation.x += dt * 7;
+      p.life -= dt;
+      const mp = p.mesh.position;
+      const hitSolid = this.solidAtPoint(mp.x, mp.y, mp.z);
+      if (hitSolid || p.life <= 0 || mp.y < -10) {
+        // телепорт
+        const sy = this.surfaceY(mp.x, mp.z, mp.y);
+        this.pos.set(Math.floor(mp.x) + 0.5, sy + 0.03, Math.floor(mp.z) + 0.5);
+        this.vel.set(0, 0, 0);
+        this.spawnBurst(mp.x, sy + 0.5, mp.z, 43);
+        this.audio.eatDone();
+        if (this.config.mode === "survival") {
+          // небольшой урон, но не смертельный
+          this.health = Math.max(1, this.health - 2);
+          this.hurtT = 1;
+        }
+        this.scene.remove(p.mesh);
+        this.pearls.splice(i, 1);
+      }
     }
   }
 
@@ -1798,6 +1911,12 @@ export class GameEngine {
   }
 
   // ---------- физика ----------
+  /** Высота твёрдого блока (для плит 0.5), 0 если не твёрдый */
+  private bh(x: number, y: number, z: number): number {
+    const d = BLOCKS[this.world.get(x, y, z)];
+    return d?.solid ? d.height ?? 1 : 0;
+  }
+
   private collideAxis(axis: "x" | "y" | "z", delta: number) {
     if (delta === 0) return;
     const p = this.pos;
@@ -1809,17 +1928,39 @@ export class GameEngine {
     const y0 = Math.floor(minY), y1 = Math.floor(maxY);
     const z0 = Math.floor(minZ), z1 = Math.floor(maxZ);
     const EPS = 0.001;
+
+    if (axis === "y") {
+      let best: number | null = null;
+      for (let x = x0; x <= x1; x++)
+        for (let y = y0; y <= y1; y++)
+          for (let z = z0; z <= z1; z++) {
+            const h = this.bh(x, y, z);
+            if (h <= 0) continue;
+            if (delta < 0) {
+              const top = y + h;
+              if (best === null || top > best) best = top;
+            } else {
+              if (best === null || y < best) best = y;
+            }
+          }
+      if (best !== null) {
+        if (delta < 0) { p.y = best + EPS; this.onGround = true; }
+        else p.y = best - 1.8 - EPS;
+        this.vel.y = 0;
+      }
+      return;
+    }
+
+    // горизонталь: блок мешает, только если его верх выше ступней (плиты можно перешагивать)
     for (let x = x0; x <= x1; x++)
       for (let y = y0; y <= y1; y++)
         for (let z = z0; z <= z1; z++) {
-          if (!BLOCKS[this.world.get(x, y, z)]?.solid) continue;
+          const h = this.bh(x, y, z);
+          if (h <= 0) continue;
+          if (y + h <= p.y + 0.001) continue;
           if (axis === "x") {
             p.x = delta > 0 ? x - 0.3 - EPS : x + 1 + 0.3 + EPS;
             this.vel.x = 0;
-          } else if (axis === "y") {
-            if (delta > 0) { p.y = y - 1.8 - EPS; }
-            else { p.y = y + 1 + EPS; this.onGround = true; }
-            this.vel.y = 0;
           } else {
             p.z = delta > 0 ? z - 0.3 - EPS : z + 1 + 0.3 + EPS;
             this.vel.z = 0;
@@ -1901,6 +2042,24 @@ export class GameEngine {
         this.vel.y = 8.7;
         this.jumpBufferT = 0;
         this.coyoteT = 0;
+      }
+    }
+
+    // элитры: планирование в падении с зажатым пробелом
+    this.gliding = false;
+    if (this.wearingElytra() && !this.onGround && !inWater && !creativeFly && this.vel.y < 1) {
+      if (space) {
+        this.gliding = true;
+        const cp = Math.cos(this.pitch);
+        const dx = -Math.sin(this.yaw) * cp, dz = -Math.cos(this.yaw) * cp;
+        const dy = Math.sin(this.pitch);
+        const spd = sprint ? 18 : 13;
+        this.vel.x += (dx * spd - this.vel.x) * Math.min(1, 3.5 * dt);
+        this.vel.z += (dz * spd - this.vel.z) * Math.min(1, 3.5 * dt);
+        // взгляд вниз — пикируем, вверх — пологое снижение
+        const targetVy = Math.max(-9, Math.min(1.5, dy * spd - 1.2));
+        this.vel.y += (targetVy - this.vel.y) * Math.min(1, 3.5 * dt);
+        this.fallFrom = null; // без урона от падения в полёте
       }
     }
 

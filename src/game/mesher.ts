@@ -82,12 +82,18 @@ class Builder {
   indices: number[] = [];
 
   addFace(x: number, y: number, z: number, face: Face, tile: number, cornerShade: number[]) {
+    this.addFaceH(x, y, z, face, tile, cornerShade, 1);
+  }
+
+  /** Грань с частичной высотой (плиты): верхние углы на y+h вместо y+1 */
+  addFaceH(x: number, y: number, z: number, face: Face, tile: number, cornerShade: number[], h: number) {
     const tx = tile % ATLAS_COLS;
     const ty = Math.floor(tile / ATLAS_COLS);
     const ndx = this.positions.length / 3;
     for (let ci = 0; ci < 4; ci++) {
       const c = face.corners[ci];
-      this.positions.push(x + c.pos[0], y + c.pos[1], z + c.pos[2]);
+      const py = c.pos[1] === 1 ? h : 0;
+      this.positions.push(x + c.pos[0], y + py, z + c.pos[2]);
       this.uvs.push(
         (tx + c.uv[0]) / ATLAS_COLS,
         (ATLAS_ROWS - 1 - ty + c.uv[1]) / ATLAS_ROWS,
@@ -270,7 +276,8 @@ export function buildChunkMeshes(world: World, cx: number, cz: number): ChunkMes
             cornerShade[ci] = base * (def.transparent ? 1 : aoAt(x, y, z, face, face.corners[ci]));
           }
           const builder = def.transparent ? trans : def.cutout ? cutout : solid;
-          builder.addFace(x, y, z, face, tile, cornerShade);
+          const bh = def.height ?? 1;
+          builder.addFaceH(x, y, z, face, tile, cornerShade, bh);
         }
       }
     }

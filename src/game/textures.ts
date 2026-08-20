@@ -1,7 +1,7 @@
 // Процедурный атлас пиксельных текстур 16x16 (в духе Classic 2009)
 export const TILE = 16;
 export const ATLAS_COLS = 8;
-export const ATLAS_ROWS = 5;
+export const ATLAS_ROWS = 6;
 
 export const T = {
   grassTop: 0,
@@ -42,6 +42,12 @@ export const T = {
   spruceLeaves: 33,
   cactusSide: 34,
   cactusTop: 35,
+  mossyStoneBrick: 38,
+  terracotta: 39,
+  chiseledStoneBrick: 40,
+  darkPlanks: 41,
+  door: 42,
+  blank: 43,
 } as const;
 
 function mulberry32(seed: number) {
@@ -509,6 +515,83 @@ function paintAtlas(): HTMLCanvasElement {
         else px(T.rail, x, y, 104 + v * 0.5, 80 + v * 0.5, 48 + v * 0.5);
       }
   }
+  // 38 — замшелый каменный кирпич
+  {
+    const rnd = mulberry32(421);
+    for (let y = 0; y < TILE; y++)
+      for (let x = 0; x < TILE; x++) {
+        const v = (rnd() - 0.5) * 12;
+        const row = Math.floor(y / 4);
+        const off = (row % 2) * 4;
+        const mortar = y % 4 === 3 || (x + off) % 8 === 7;
+        const mossy = ((x * 5 + y * 11) % 13 < 3) || rnd() < 0.12;
+        if (mortar) {
+          if (mossy) px(T.mossyStoneBrick, x, y, 70 + v, 92 + v, 58 + v);
+          else px(T.mossyStoneBrick, x, y, 86 + v, 86 + v, 88 + v);
+        } else if (mossy) {
+          px(T.mossyStoneBrick, x, y, 92 + v, 126 + v, 72 + v);
+        } else {
+          px(T.mossyStoneBrick, x, y, 124 + v, 124 + v, 126 + v);
+        }
+      }
+  }
+  // 39 — терракота
+  {
+    const rnd = mulberry32(431);
+    for (let y = 0; y < TILE; y++)
+      for (let x = 0; x < TILE; x++) {
+        const v = (rnd() - 0.5) * 16;
+        const band = y % 8 < 4 ? 6 : -6;
+        px(T.terracotta, x, y, 158 + v + band, 92 + v * 0.8 + band * 0.6, 62 + v * 0.6 + band * 0.4);
+      }
+  }
+  // 40 — резной каменный кирпич
+  {
+    const rnd = mulberry32(441);
+    for (let y = 0; y < TILE; y++)
+      for (let x = 0; x < TILE; x++) {
+        const v = (rnd() - 0.5) * 12;
+        const cx = x - 7.5, cy = y - 7.5;
+        const d = Math.max(Math.abs(cx), Math.abs(cy));
+        const inner = d < 5.5;
+        const rim = d >= 5.5 && d < 6.5;
+        if (inner) px(T.chiseledStoneBrick, x, y, 108 + v, 108 + v, 110 + v);
+        else if (rim) px(T.chiseledStoneBrick, x, y, 78 + v, 78 + v, 80 + v);
+        else px(T.chiseledStoneBrick, x, y, 126 + v, 126 + v, 128 + v);
+      }
+  }
+  // 41 — тёмные доски
+  {
+    const rnd = mulberry32(451);
+    for (let y = 0; y < TILE; y++)
+      for (let x = 0; x < TILE; x++) {
+        const v = (rnd() - 0.5) * 14;
+        const plank = Math.floor(x / 4);
+        const tint = (plank % 2) * 8;
+        const seam = x % 4 === 0;
+        if (seam) px(T.darkPlanks, x, y, 58 + v * 0.5, 42 + v * 0.5, 24 + v * 0.5);
+        else px(T.darkPlanks, x, y, 98 + tint + v, 70 + tint + v, 42 + tint * 0.6 + v);
+      }
+  }
+  // 42 — дверь (панель)
+  {
+    const rnd = mulberry32(461);
+    for (let y = 0; y < TILE; y++)
+      for (let x = 0; x < TILE; x++) {
+        const v = (rnd() - 0.5) * 12;
+        const frame = x === 0 || x === 15 || y === 0 || y === 15;
+        const panel = (x >= 3 && x <= 12 && y >= 3 && y <= 12) &&
+          !(x >= 5 && x <= 10 && y >= 5 && y <= 10);
+        const windowP = x >= 5 && x <= 10 && y >= 3 && y <= 6;
+        if (frame) px(T.door, x, y, 96 + v * 0.5, 68 + v * 0.5, 38 + v * 0.5);
+        else if (windowP) px(T.door, x, y, 150 + v, 190 + v, 205 + v);
+        else if (panel) px(T.door, x, y, 128 + v, 94 + v, 54 + v);
+        else px(T.door, x, y, 112 + v, 82 + v, 46 + v);
+      }
+  }
+  // 43 — пустой (полностью прозрачный, для открытой двери)
+  for (let y = 0; y < TILE; y++)
+    for (let x = 0; x < TILE; x++) px(T.blank, x, y, 0, 0, 0, 0);
   return c;
 }
 
@@ -785,4 +868,63 @@ export function sampleTileColors(tile: number, count = 8): [number, number, numb
   const out: [number, number, number][] = [];
   for (let i = 0; i < count; i++) out.push(cached[Math.floor(rnd() * cached.length)]);
   return out;
+}
+
+// ---------- иконки особых предметов ----------
+export type SpecialIconKind = "feather" | "pearl" | "elytra";
+const specialIconCache = new Map<string, string>();
+
+export function getSpecialIconDataURL(kind: SpecialIconKind): string {
+  const hit = specialIconCache.get(kind);
+  if (hit) return hit;
+  const c = document.createElement("canvas");
+  c.width = c.height = TILE;
+  const ctx = c.getContext("2d")!;
+  const px = (x: number, y: number, color: string) => {
+    if (x < 0 || y < 0 || x >= TILE || y >= TILE) return;
+    ctx.fillStyle = color;
+    ctx.fillRect(x, y, 1, 1);
+  };
+  if (kind === "feather") {
+    for (let i = 0; i < 12; i++) {
+      const x = 13 - i, y = 3 + i;
+      px(x, y, "#f4f0e6");
+      if (i < 9) { px(x - 1, y, "#e8e2d4"); px(x, y - 1, "#e8e2d4"); }
+      if (i < 6) px(x - 2, y, "#dcd6c6");
+    }
+    for (let i = 0; i < 12; i++) px(13 - i, 3 + i, i < 10 ? "#cfc9ba" : "#b8b2a2");
+    px(2, 14, "#b8b2a2"); px(1, 15, "#a8a294");
+  } else if (kind === "pearl") {
+    const cx = 8, cy = 8;
+    for (let y = -6; y <= 6; y++)
+      for (let x = -6; x <= 6; x++) {
+        const d = Math.sqrt(x * x + y * y);
+        if (d > 6.2) continue;
+        const shade = Math.max(0, 1 - d / 7);
+        const g = Math.floor(90 + shade * 100);
+        px(cx + x, cy + y, `rgb(${Math.floor(40 + shade * 60)},${g},${Math.floor(110 + shade * 80)})`);
+      }
+    px(5, 5, "#b6f0c8"); px(6, 5, "#8fd8a8"); px(5, 6, "#8fd8a8");
+    for (let i = 0; i < 7; i++) {
+      const a = (i / 7) * Math.PI * 2;
+      px(cx + Math.round(Math.cos(a) * 4), cy + Math.round(Math.sin(a) * 4), "rgba(180,240,200,0.5)");
+    }
+  } else {
+    // элитры: два серо-белых крыла
+    for (let w = 0; w < 2; w++) {
+      const bx = w === 0 ? 1 : 8;
+      for (let i = 0; i < 6; i++) {
+        const len = 7 - Math.floor(i / 2);
+        for (let j = 0; j < len; j++) {
+          const edge = j === 0 || j === len - 1 || i === 0;
+          px(bx + (w === 0 ? 6 - j : j), 3 + i, edge ? "#8a8478" : "#c9c2b4");
+        }
+      }
+      px(bx + (w === 0 ? 6 : 0), 10, "#8a8478");
+      px(bx + (w === 0 ? 5 : 1), 11, "#6e6a60");
+    }
+  }
+  const url = c.toDataURL();
+  specialIconCache.set(kind, url);
+  return url;
 }

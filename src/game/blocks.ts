@@ -33,6 +33,28 @@ export const RAIL = 32;
 export const BIRCH_LOG = 28;
 export const SPRUCE_LEAVES = 29;
 export const CACTUS = 30;
+// плиты (полублоки)
+export const OAK_SLAB = 33;
+export const STONE_SLAB = 34;
+export const COBBLE_SLAB = 35;
+export const SANDSTONE_SLAB = 36;
+export const BRICK_SLAB = 37;
+export const STONE_BRICK_SLAB = 38;
+// декор
+export const MOSSY_STONE_BRICK = 39;
+export const TERRACOTTA = 40;
+export const CHISELED_STONE_BRICK = 41;
+export const DARK_PLANKS = 42;
+// двери (закрытая/открытая, низ/верх)
+export const DOOR_BOT = 43;
+export const DOOR_TOP = 44;
+export const DOOR_BOT_O = 45;
+export const DOOR_TOP_O = 46;
+
+export const SLABS = [OAK_SLAB, STONE_SLAB, COBBLE_SLAB, SANDSTONE_SLAB, BRICK_SLAB, STONE_BRICK_SLAB];
+export const DOORS = [DOOR_BOT, DOOR_TOP, DOOR_BOT_O, DOOR_TOP_O];
+export const isSlab = (id: number) => SLABS.includes(id);
+export const isDoor = (id: number) => DOORS.includes(id);
 
 export type SoundKind = "soft" | "hard" | "wood" | "plant" | "glass" | "sand";
 
@@ -54,6 +76,8 @@ export interface BlockDef {
   hardness: number;
   /** минимальный уровень кирки для дропа (0 — кирка не нужна) */
   minPick: number;
+  /** высота блока (1 — полный, 0.5 — плита). По умолчанию 1 */
+  height?: number;
 }
 
 export const BLOCKS: Record<number, BlockDef> = {
@@ -89,6 +113,23 @@ export const BLOCKS: Record<number, BlockDef> = {
   [CACTUS]: { id: CACTUS, name: "Кактус", tiles: [T.cactusTop, T.cactusTop, T.cactusSide], solid: true, opaque: true, breakable: true, sound: "soft", hardness: 0.5, minPick: 0 },
   [FENCE]: { id: FENCE, name: "Забор", tiles: [T.fence, T.fence, T.fence], solid: true, opaque: true, breakable: true, sound: "wood", hardness: 1.2, minPick: 0 },
   [RAIL]: { id: RAIL, name: "Рельсы", tiles: [T.rail, T.rail, T.rail], solid: false, opaque: false, transparent: true, breakable: true, sound: "hard", hardness: 0.4, minPick: 0 },
+  // плиты
+  [OAK_SLAB]: { id: OAK_SLAB, name: "Дубовая плита", tiles: [T.planks, T.planks, T.planks], solid: true, opaque: false, breakable: true, sound: "wood", hardness: 1.4, minPick: 0, height: 0.5 },
+  [STONE_SLAB]: { id: STONE_SLAB, name: "Каменная плита", tiles: [T.stone, T.stone, T.stone], solid: true, opaque: false, breakable: true, sound: "hard", hardness: 4, minPick: 1, height: 0.5 },
+  [COBBLE_SLAB]: { id: COBBLE_SLAB, name: "Булыжная плита", tiles: [T.cobble, T.cobble, T.cobble], solid: true, opaque: false, breakable: true, sound: "hard", hardness: 4, minPick: 1, height: 0.5 },
+  [SANDSTONE_SLAB]: { id: SANDSTONE_SLAB, name: "Песчаниковая плита", tiles: [T.sandstoneTop, T.sandstoneTop, T.sandstoneSide], solid: true, opaque: false, breakable: true, sound: "hard", hardness: 4, minPick: 1, height: 0.5 },
+  [BRICK_SLAB]: { id: BRICK_SLAB, name: "Кирпичная плита", tiles: [T.brick, T.brick, T.brick], solid: true, opaque: false, breakable: true, sound: "hard", hardness: 4, minPick: 1, height: 0.5 },
+  [STONE_BRICK_SLAB]: { id: STONE_BRICK_SLAB, name: "Плита из каменного кирпича", tiles: [T.stoneBrick, T.stoneBrick, T.stoneBrick], solid: true, opaque: false, breakable: true, sound: "hard", hardness: 4, minPick: 1, height: 0.5 },
+  // декор
+  [MOSSY_STONE_BRICK]: { id: MOSSY_STONE_BRICK, name: "Замшелый каменный кирпич", tiles: [T.mossyStoneBrick, T.mossyStoneBrick, T.mossyStoneBrick], solid: true, opaque: true, breakable: true, sound: "hard", hardness: 4.5, minPick: 1 },
+  [TERRACOTTA]: { id: TERRACOTTA, name: "Терракота", tiles: [T.terracotta, T.terracotta, T.terracotta], solid: true, opaque: true, breakable: true, sound: "hard", hardness: 4, minPick: 1 },
+  [CHISELED_STONE_BRICK]: { id: CHISELED_STONE_BRICK, name: "Резной каменный кирпич", tiles: [T.chiseledStoneBrick, T.chiseledStoneBrick, T.chiseledStoneBrick], solid: true, opaque: true, breakable: true, sound: "hard", hardness: 4.5, minPick: 1 },
+  [DARK_PLANKS]: { id: DARK_PLANKS, name: "Тёмные доски", tiles: [T.darkPlanks, T.darkPlanks, T.darkPlanks], solid: true, opaque: true, breakable: true, sound: "wood", hardness: 1.4, minPick: 0 },
+  // двери
+  [DOOR_BOT]: { id: DOOR_BOT, name: "Дверь (низ)", tiles: [T.door, T.door, T.door], solid: true, opaque: true, breakable: true, sound: "wood", hardness: 1.5, minPick: 0 },
+  [DOOR_TOP]: { id: DOOR_TOP, name: "Дверь (верх)", tiles: [T.door, T.door, T.door], solid: true, opaque: true, breakable: true, sound: "wood", hardness: 1.5, minPick: 0 },
+  [DOOR_BOT_O]: { id: DOOR_BOT_O, name: "Дверь (низ, открыта)", tiles: [T.blank, T.blank, T.blank], solid: false, opaque: false, transparent: true, breakable: true, sound: "wood", hardness: 1.5, minPick: 0 },
+  [DOOR_TOP_O]: { id: DOOR_TOP_O, name: "Дверь (верх, открыта)", tiles: [T.blank, T.blank, T.blank], solid: false, opaque: false, transparent: true, breakable: true, sound: "wood", hardness: 1.5, minPick: 0 },
 };
 
 export type GameMode = "creative" | "survival";

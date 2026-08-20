@@ -1,11 +1,17 @@
 import {
   BLOCKS,
-  BIRCH_LOG, BOOKSHELF, BRICK, CACTUS, CLAY, COAL, COBBLE, CRAFTING_TABLE, DIAMOND_ORE,
-  DIRT, FENCE, FURNACE, GLASS, GLOWSTONE, GOLD_ORE, GRASS, GRAVEL, IRON_ORE, LEAVES, LOG,
-  MOSSY_COBBLE, OBSIDIAN, PLANKS, SAND, SANDSTONE, SNOW, SPRUCE_LEAVES, STONE, STONE_BRICK,
+  BIRCH_LOG, BOOKSHELF, BRICK, BRICK_SLAB, CACTUS, CHISELED_STONE_BRICK, CLAY, COAL,
+  COBBLE, COBBLE_SLAB, CRAFTING_TABLE, DARK_PLANKS, DIAMOND_ORE, DIRT, DOOR_BOT, FENCE,
+  FURNACE, GLASS, GLOWSTONE, GOLD_ORE, GRASS, GRAVEL, IRON_ORE, LEAVES, LOG,
+  MOSSY_COBBLE, MOSSY_STONE_BRICK, OBSIDIAN, OAK_SLAB, PLANKS, SAND, SANDSTONE,
+  SANDSTONE_SLAB, SNOW, SPRUCE_LEAVES, STONE, STONE_BRICK, STONE_BRICK_SLAB, STONE_SLAB,
+  TERRACOTTA,
   type BlockDef, type SoundKind,
 } from "./blocks";
-import { getTileDataURL, getToolIconDataURL, getFoodIconDataURL, type ItemIconKind } from "./textures";
+import {
+  getTileDataURL, getToolIconDataURL, getFoodIconDataURL, getSpecialIconDataURL,
+  type ItemIconKind, type SpecialIconKind,
+} from "./textures";
 
 export interface Stack {
   id: number;
@@ -29,6 +35,9 @@ export const COOKED_CHICKEN = 207;
 export const IRON_INGOT = 208;
 export const GOLD_INGOT = 209;
 export const DIAMOND = 210;
+export const FEATHER = 211;
+export const ENDER_PEARL = 212;
+export const ELYTRA = 213;
 
 export const FOOD_VALUE: Record<number, number> = {
   [APPLE]: 4,
@@ -52,11 +61,19 @@ const FOOD_NAMES: Record<number, string> = {
 
 export const isFood = (id: number) => id >= APPLE && id <= COOKED_CHICKEN;
 export const isMaterial = (id: number) => id >= IRON_INGOT && id <= DIAMOND;
+export const isSpecial = (id: number) => id === FEATHER || id === ENDER_PEARL || id === ELYTRA;
 const MATERIAL_NAMES: Record<number, string> = {
   [IRON_INGOT]: "Железный слиток",
   [GOLD_INGOT]: "Золотой слиток",
   [DIAMOND]: "Алмаз",
 };
+const SPECIAL_NAMES: Record<number, string> = {
+  [FEATHER]: "Перо",
+  [ENDER_PEARL]: "Эндер-жемчуг",
+  [ELYTRA]: "Элитры",
+};
+/** Элитры занимают слот нагрудника */
+export const isChestEquipment = (id: number) => id === ELYTRA;
 
 // ================= ПЛАВКА (печь) =================
 /** вход → выход */
@@ -173,12 +190,18 @@ export function breakTime(def: BlockDef, tool: Tool | null): number {
 // ================= ИКОНКИ И НАЗВАНИЯ =================
 export function itemIcon(id: number): string {
   if (isFood(id)) return getFoodIconDataURL(id - APPLE);
+  if (isSpecial(id)) return getSpecialIconDataURL(SPECIAL_ICON_KIND[id] as SpecialIconKind);
   if (isMaterial(id)) return getToolIconDataURL(MATERIAL_ICON_KIND[id] as never, 0);
   const tool = parseTool(id);
   if (tool) return getToolIconDataURL(tool.kind, tool.tier);
   if (isArmor(id)) return getToolIconDataURL(ARMOR_ICON_KIND[id] as never, 0);
   return getTileDataURL(BLOCKS[id].tiles[2]);
 }
+const SPECIAL_ICON_KIND: Record<number, string> = {
+  [FEATHER]: "feather",
+  [ENDER_PEARL]: "pearl",
+  [ELYTRA]: "elytra",
+};
 const MATERIAL_ICON_KIND: Record<number, string> = {
   [IRON_INGOT]: "ingot",
   [GOLD_INGOT]: "goldIngot",
@@ -189,6 +212,7 @@ const ARMOR_ICON_KIND: Record<number, string> = {
 };
 export function itemTitle(id: number): string {
   if (isFood(id)) return FOOD_NAMES[id] ?? "Еда";
+  if (isSpecial(id)) return SPECIAL_NAMES[id] ?? "Предмет";
   if (isMaterial(id)) return MATERIAL_NAMES[id] ?? "Материал";
   const tool = parseTool(id);
   if (tool) {
@@ -240,6 +264,18 @@ const armorRecipes: Recipe[] = [
   { name: "Дубовые ботинки", kind: "shaped", bench: true, pattern: [[P, 0, P], [P, 0, P]], out: { id: ARMOR_IDS.boots, n: 1 } },
 ];
 
+const SLAB_MATS: { id: number; out: number; name: string }[] = [
+  { id: PLANKS, out: OAK_SLAB, name: "Дубовая плита" },
+  { id: STONE, out: STONE_SLAB, name: "Каменная плита" },
+  { id: COBBLE, out: COBBLE_SLAB, name: "Булыжная плита" },
+  { id: SANDSTONE, out: SANDSTONE_SLAB, name: "Песчаниковая плита" },
+  { id: BRICK, out: BRICK_SLAB, name: "Кирпичная плита" },
+  { id: STONE_BRICK, out: STONE_BRICK_SLAB, name: "Плита из каменного кирпича" },
+];
+const slabRecipes: Recipe[] = SLAB_MATS.map((m) => ({
+  name: m.name, kind: "shaped" as const, pattern: [[m.id, m.id, m.id]], out: { id: m.out, n: 6 },
+}));
+
 export const RECIPES: Recipe[] = [
   { name: "Доски", kind: "shapeless", inputs: [{ id: LOG, n: 1 }], out: { id: PLANKS, n: 4 } },
   { name: "Доски из берёзы", kind: "shapeless", inputs: [{ id: BIRCH_LOG, n: 1 }], out: { id: PLANKS, n: 4 } },
@@ -255,10 +291,26 @@ export const RECIPES: Recipe[] = [
   { name: "Печь", kind: "shaped", bench: true, pattern: [[C, C, C], [C, 0, C], [C, C, C]], out: { id: FURNACE, n: 1 } },
   { name: "Книжная полка", kind: "shaped", bench: true, pattern: [[P, P, P], [P, P, P], [P, P, P]], out: { id: BOOKSHELF, n: 2 } },
   ...armorRecipes,
+  ...slabRecipes,
+  { name: "Дверь", kind: "shaped", bench: true, pattern: [[P, P], [P, P], [P, P]], out: { id: DOOR_BOT, n: 1 } },
+  { name: "Тёмные доски", kind: "shaped", pattern: [[P, P], [P, COAL]], out: { id: DARK_PLANKS, n: 4 } },
+  { name: "Замшелый каменный кирпич", kind: "shapeless", inputs: [{ id: STONE_BRICK, n: 1 }, { id: LEAVES, n: 1 }], out: { id: MOSSY_STONE_BRICK, n: 1 } },
+  { name: "Терракота", kind: "shaped", pattern: [[CLAY, CLAY], [CLAY, CLAY]], out: { id: TERRACOTTA, n: 4 } },
+  { name: "Резной каменный кирпич", kind: "shaped", pattern: [[STONE_BRICK_SLAB], [STONE_BRICK_SLAB]], out: { id: CHISELED_STONE_BRICK, n: 1 } },
   {
     name: "Обсидиан", kind: "shaped", bench: true,
     pattern: [[STONE_BRICK, GRAVEL, STONE_BRICK], [GRAVEL, GRAVEL, GRAVEL], [STONE_BRICK, GRAVEL, STONE_BRICK]],
     out: { id: OBSIDIAN, n: 1 },
+  },
+  {
+    name: "Эндер-жемчуг", kind: "shaped", bench: true,
+    pattern: [[GLOWSTONE, 0, GLOWSTONE], [0, DIAMOND, 0], [GLOWSTONE, 0, GLOWSTONE]],
+    out: { id: ENDER_PEARL, n: 1 },
+  },
+  {
+    name: "Элитры", kind: "shaped", bench: true,
+    pattern: [[0, FEATHER, 0], [FEATHER, GLOWSTONE, FEATHER], [0, FEATHER, 0]],
+    out: { id: ELYTRA, n: 1 },
   },
 ];
 
@@ -357,9 +409,11 @@ export function dropFor(id: number): number | null {
 
 /** Палитра блоков (без бедрока и воды) */
 export const ALL_BLOCKS: number[] = [
-  GRASS, DIRT, STONE, COBBLE, STONE_BRICK, MOSSY_COBBLE, PLANKS, LOG, BIRCH_LOG,
-  LEAVES, SPRUCE_LEAVES, SAND, SANDSTONE, GRAVEL, CLAY, GLASS, BRICK, BOOKSHELF,
-  GLOWSTONE, OBSIDIAN, SNOW, CACTUS, CRAFTING_TABLE, FURNACE,
+  GRASS, DIRT, STONE, COBBLE, STONE_BRICK, MOSSY_COBBLE, MOSSY_STONE_BRICK,
+  CHISELED_STONE_BRICK, PLANKS, DARK_PLANKS, LOG, BIRCH_LOG,
+  LEAVES, SPRUCE_LEAVES, SAND, SANDSTONE, TERRACOTTA, GRAVEL, CLAY, GLASS, BRICK, BOOKSHELF,
+  OAK_SLAB, STONE_SLAB, COBBLE_SLAB, SANDSTONE_SLAB, BRICK_SLAB, STONE_BRICK_SLAB,
+  DOOR_BOT, FENCE, GLOWSTONE, OBSIDIAN, SNOW, CACTUS, CRAFTING_TABLE, FURNACE,
   COAL, IRON_ORE, GOLD_ORE, DIAMOND_ORE,
 ];
 

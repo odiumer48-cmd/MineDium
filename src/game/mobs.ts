@@ -4,7 +4,12 @@ import {
   BLOCKS, GRASS, DIRT, SAND, SNOW, WATER, AIR,
   PLANKS, FENCE, COBBLE, BOOKSHELF, CRAFTING_TABLE, FURNACE,
 } from "./blocks";
-import { APPLE, PORK, BEEF, CHICKEN } from "./inventory";
+import { APPLE, PORK, BEEF, CHICKEN, FEATHER } from "./inventory";
+
+/** Дополнительный дроп (перья с кур) */
+export const EXTRA_DROP: Partial<Record<string, { id: number; n: [number, number] }>> = {
+  chicken: { id: FEATHER, n: [0, 2] },
+};
 
 export type MobKind =
   | "pig" | "cow" | "chicken" | "sheep"
@@ -682,6 +687,11 @@ export class MobManager {
         if (fd) {
           const n = fd.n[0] + Math.floor(Math.random() * (fd.n[1] - fd.n[0] + 1));
           ctx.drop(fd.id, n, p.x, p.y + 0.4, p.z);
+        }
+        const ed = EXTRA_DROP[m.kind];
+        if (ed) {
+          const n = ed.n[0] + Math.floor(Math.random() * (ed.n[1] - ed.n[0] + 1));
+          if (n > 0) ctx.drop(ed.id, n, p.x, p.y + 0.4, p.z);
         }
         this.scene.remove(m.group);
         this.mobs.splice(i, 1);
