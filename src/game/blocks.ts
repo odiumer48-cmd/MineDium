@@ -50,6 +50,7 @@ export const DOOR_BOT = 43;
 export const DOOR_TOP = 44;
 export const DOOR_BOT_O = 45;
 export const DOOR_TOP_O = 46;
+export const CHEST = 47;
 
 export const SLABS = [OAK_SLAB, STONE_SLAB, COBBLE_SLAB, SANDSTONE_SLAB, BRICK_SLAB, STONE_BRICK_SLAB];
 export const DOORS = [DOOR_BOT, DOOR_TOP, DOOR_BOT_O, DOOR_TOP_O];
@@ -130,6 +131,7 @@ export const BLOCKS: Record<number, BlockDef> = {
   [DOOR_TOP]: { id: DOOR_TOP, name: "Дверь (верх)", tiles: [T.door, T.door, T.door], solid: true, opaque: true, breakable: true, sound: "wood", hardness: 1.5, minPick: 0 },
   [DOOR_BOT_O]: { id: DOOR_BOT_O, name: "Дверь (низ, открыта)", tiles: [T.blank, T.blank, T.blank], solid: false, opaque: false, transparent: true, breakable: true, sound: "wood", hardness: 1.5, minPick: 0 },
   [DOOR_TOP_O]: { id: DOOR_TOP_O, name: "Дверь (верх, открыта)", tiles: [T.blank, T.blank, T.blank], solid: false, opaque: false, transparent: true, breakable: true, sound: "wood", hardness: 1.5, minPick: 0 },
+  [CHEST]: { id: CHEST, name: "Сундук", tiles: [T.chestTop, T.chestTop, T.chestFront], solid: true, opaque: true, breakable: true, sound: "wood", hardness: 1.8, minPick: 0 },
 };
 
 export type GameMode = "creative" | "survival";

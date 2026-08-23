@@ -48,6 +48,9 @@ export const T = {
   darkPlanks: 41,
   door: 42,
   blank: 43,
+  chestFront: 44,
+  chestSide: 45,
+  chestTop: 46,
 } as const;
 
 function mulberry32(seed: number) {
@@ -592,6 +595,43 @@ function paintAtlas(): HTMLCanvasElement {
   // 43 — пустой (полностью прозрачный, для открытой двери)
   for (let y = 0; y < TILE; y++)
     for (let x = 0; x < TILE; x++) px(T.blank, x, y, 0, 0, 0, 0);
+  // 44 — сундук (передняя панель с замком)
+  {
+    const rnd = mulberry32(471);
+    for (let y = 0; y < TILE; y++)
+      for (let x = 0; x < TILE; x++) {
+        const v = (rnd() - 0.5) * 14;
+        const seam = y === 7;
+        const latch = (x === 7 || x === 8) && (y === 6 || y === 7 || y === 8);
+        if (latch) px(T.chestFront, x, y, 210 + v * 0.4, 210 + v * 0.4, 216 + v * 0.4);
+        else if (seam) px(T.chestFront, x, y, 74 + v * 0.5, 52 + v * 0.5, 26 + v * 0.5);
+        else px(T.chestFront, x, y, 148 + v, 104 + v, 52 + v);
+      }
+  }
+  // 45 — сундук (бок с обвязкой)
+  {
+    const rnd = mulberry32(481);
+    for (let y = 0; y < TILE; y++)
+      for (let x = 0; x < TILE; x++) {
+        const v = (rnd() - 0.5) * 14;
+        const band = y === 3 || y === 12;
+        if (band) px(T.chestSide, x, y, 96 + v * 0.5, 66 + v * 0.5, 32 + v * 0.5);
+        else px(T.chestSide, x, y, 142 + v, 98 + v, 48 + v);
+      }
+  }
+  // 46 — сундук (верх с крышкой)
+  {
+    const rnd = mulberry32(491);
+    for (let y = 0; y < TILE; y++)
+      for (let x = 0; x < TILE; x++) {
+        const v = (rnd() - 0.5) * 14;
+        const edge = x === 0 || y === 0 || x === 15 || y === 15;
+        const mid = y === 7 || y === 8;
+        if (edge) px(T.chestTop, x, y, 96 + v * 0.5, 66 + v * 0.5, 32 + v * 0.5);
+        else if (mid) px(T.chestTop, x, y, 118 + v * 0.6, 84 + v * 0.6, 42 + v * 0.6);
+        else px(T.chestTop, x, y, 150 + v, 106 + v, 54 + v);
+      }
+  }
   return c;
 }
 

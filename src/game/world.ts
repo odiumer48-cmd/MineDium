@@ -1,9 +1,15 @@
 import {
-  AIR, BEDROCK, BIRCH_LOG, BLOCKS, CACTUS, CLAY, COAL, DARK_PLANKS, DIAMOND_ORE, DIRT,
-  DOOR_BOT, DOOR_TOP, FENCE, GLOWSTONE, GOLD_ORE, GRASS, GRAVEL, IRON_ORE, LEAVES, LOG,
-  PLANKS, RAIL, SAND, SANDSTONE, SNOW, SPRUCE_LEAVES, STONE, WATER,
+  AIR, BEDROCK, BIRCH_LOG, BLOCKS, CACTUS, CHEST, CHISELED_STONE_BRICK, CLAY, COAL,
+  DARK_PLANKS, DIAMOND_ORE, DIRT, DOOR_BOT, DOOR_TOP, FENCE, GLASS, GLOWSTONE, GOLD_ORE,
+  GRASS, GRAVEL, IRON_ORE, LEAVES, LOG, MOSSY_STONE_BRICK, PLANKS, RAIL, SAND, SANDSTONE,
+  SNOW, SPRUCE_LEAVES, STONE, STONE_BRICK, WATER,
   type WorldType,
 } from "./blocks";
+import {
+  APPLE, COOKED_BEEF, DIAMOND, ENDER_PEARL, FEATHER, GOLD_INGOT, IRON_INGOT,
+  makeArmor, makeTool, ARMOR_IDS,
+  type Slot, type Stack,
+} from "./inventory";
 
 export const CHUNK = 16;
 export const SEA_LEVEL = 16;
@@ -119,6 +125,12 @@ export class World {
   private biomeCache = new Map<string, number>();
   private skyCache = new Map<string, number>();
 
+  /** точки интереса: деревни, хижины ведьм, данжи (для спавна мобов) */
+  pois: { kind: "village" | "hut" | "dungeon"; x: number; y: number; z: number }[] = [];
+  private poiKeys = new Set<string>();
+  /** содержимое сундуков по координатам */
+  private chestData = new Map<string, Slot[]>();
+
   private nElev: Noise2D;
   private nRidge: Noise2D;
   private nTemp: Noise2D;
@@ -224,6 +236,80 @@ export class World {
   loadWater(list: [number, number, number, number][]) {
     this.waterLvl.clear();
     for (const [x, y, z, lv] of list) this.waterLvl.set(this.wkey(x, y, z), lv);
+  }
+
+  // ---------- сундуки ----------
+  chestGet(x: number, y: number, z: number): Slot[] | undefined {
+    return this.chestData.get(this.wkey(x, y, z));
+  }
+  chestSet(x: number, y: number, z: number, items: Slot[]) {
+    this.chestData.set(this.wkey(x, y, z), items);
+  }
+  chestRemove(x: number, y: number, z: number) {
+    this.chestData.delete(this.wkey(x, y, z));
+  }
+  serializeChests(): [number, number, number, Slot[]][] {
+    const out: [number, number, number, Slot[]][] = [];
+    for (const [key, items] of this.chestData) {
+      const [x, y, z] = key.split(",").map(Number);
+      out.push([x, y, z, items]);
+    }
+    return out;
+  }
+  loadChests(list: [number, number, number, Slot[]][]) {
+    this.chestData.clear();
+    for (const [x, y, z, items] of list) this.chestData.set(this.wkey(x, y, z), items);
+  }
+
+  /** Детерминированно наполнить сундук лутом (только если его ещё нет) */
+  private seedChest(x: number, y: number, z: number, table: "dungeon" | "hut" | "village", salt: number) {
+    const key = this.wkey(x, y, z);
+    if (this.chestData.has(key)) return;
+    const rnd = mulberry32(hash3(x, y, z, salt));
+    const items: Slot[] = new Array(27).fill(null);
+    const pool: { s: Stack; w: number }[] =
+      table === "dungeon"
+        ? [
+            { s: { id: IRON_INGOT, n: 2 + Math.floor(rnd() * 4) }, w: 10 },
+            { s: { id: GOLD_INGOT, n: 1 + Math.floor(rnd() * 3) }, w: 6 },
+            { s: { id: DIAMOND, n: 1 }, w: 3 },
+            { s: { id: APPLE, n: 1 + Math.floor(rnd() * 3) }, w: 8 },
+            { s: { id: COOKED_BEEF, n: 1 + Math.floor(rnd() * 3) }, w: 6 },
+            { s: { id: ENDER_PEARL, n: 1 }, w: 4 },
+            { s: { id: GLOWSTONE, n: 2 + Math.floor(rnd() * 4) }, w: 5 },
+            { s: makeTool("sword", 2), w: 4 },
+            { s: makeTool("pickaxe", 2), w: 4 },
+            { s: makeArmor(ARMOR_IDS.chest), w: 3 },
+          ]
+        : table === "hut"
+        ? [
+            { s: { id: FEATHER, n: 2 + Math.floor(rnd() * 3) }, w: 8 },
+            { s: { id: GLOWSTONE, n: 2 + Math.floor(rnd() * 5) }, w: 8 },
+            { s: { id: ENDER_PEARL, n: 1 }, w: 5 },
+            { s: { id: APPLE, n: 1 + Math.floor(rnd() * 3) }, w: 6 },
+            { s: makeTool("sword", 1), w: 3 },
+          ]
+        : [
+            { s: { id: APPLE, n: 2 + Math.floor(rnd() * 3) }, w: 8 },
+            { s: { id: COOKED_BEEF, n: 1 + Math.floor(rnd() * 2) }, w: 6 },
+            { s: { id: IRON_INGOT, n: 1 + Math.floor(rnd() * 2) }, w: 5 },
+            { s: { id: FEATHER, n: 1 + Math.floor(rnd() * 3) }, w: 5 },
+            { s: { id: PLANKS, n: 4 + Math.floor(rnd() * 8) }, w: 6 },
+          ];
+    const total = pool.reduce((a, p) => a + p.w, 0);
+    const count = table === "dungeon" ? 5 + Math.floor(rnd() * 3) : 3 + Math.floor(rnd() * 3);
+    const used = new Set<number>();
+    for (let i = 0; i < count; i++) {
+      let roll = rnd() * total;
+      let pick = pool[0];
+      for (const p of pool) { roll -= p.w; if (roll <= 0) { pick = p; break; } }
+      let slot = Math.floor(rnd() * 27);
+      for (let k = 0; k < 27 && used.has(slot); k++) slot = (slot + 1) % 27;
+      if (used.has(slot)) continue;
+      used.add(slot);
+      items[slot] = { ...pick.s };
+    }
+    this.chestData.set(key, items);
   }
 
   // ---------- рельеф и биомы ----------
@@ -494,6 +580,27 @@ export class World {
     run(192, 48, (gx, gz) => this.genVillage(gx, gz, 192, w));
     run(288, 56, (gx, gz) => this.genOutpost(gx, gz, 288, w));
     run(176, 96, (gx, gz) => this.genShaft(gx, gz, 176, w));
+    run(224, 60, (gx, gz) => this.genDungeon(gx, gz, 224, w));
+    run(320, 64, (gx, gz) => this.genWitchHut(gx, gz, 320, w));
+  }
+
+  private addPoi(kind: "village" | "hut" | "dungeon", x: number, y: number, z: number) {
+    const k = kind + x + "," + y + "," + z;
+    if (this.poiKeys.has(k)) return;
+    this.poiKeys.add(k);
+    this.pois.push({ kind, x, y, z });
+  }
+
+  /** Гравийная дорожка по рельефу от (x1,z1) к (x2,z2) */
+  private path(x1: number, z1: number, x2: number, z2: number, w: (x: number, y: number, z: number, id: number) => void) {
+    const step = (x: number, z: number) => {
+      const h = this.heightAt(x, z);
+      if (h > SEA_LEVEL) w(x, h, z, GRAVEL);
+    };
+    let x = x1, z = z1;
+    step(x, z);
+    while (x !== x2) { x += Math.sign(x2 - x); step(x, z); }
+    while (z !== z2) { z += Math.sign(z2 - z); step(x, z); }
   }
 
   private genVillage(gx: number, gz: number, N: number, w: (x: number, y: number, z: number, id: number) => void) {
@@ -508,21 +615,34 @@ export class World {
     if (biome === B_SNOWY) return;
 
     const vr = mulberry32(hash2(gx, gz, salt ^ 3));
-    const houses = 3 + Math.floor(vr() * 3);
+    this.addPoi("village", cxp, cy + 1, czp);
+
     // центр: колодец
-    this.house(cxp, cy, czp, 3, 3, w, true);
+    this.well(cxp, cy, czp, w);
+
+    // дома вокруг + дороги к ним
+    const houses = 4 + Math.floor(vr() * 3);
     for (let i = 0; i < houses; i++) {
-      const a = vr() * Math.PI * 2;
-      const d = 7 + vr() * 8;
+      const a = (i / houses) * Math.PI * 2 + vr() * 0.6;
+      const d = 8 + vr() * 8;
       const hx = Math.floor(cxp + Math.cos(a) * d);
       const hz = Math.floor(czp + Math.sin(a) * d);
       const hy = this.heightAt(hx, hz);
       if (hy <= SEA_LEVEL + 1) continue;
-      const size = 3 + Math.floor(vr() * 2);
-      this.house(hx, hy, hz, size, size, w, false);
+      const size = 4 + Math.floor(vr() * 2);
+      const hasChest = vr() < 0.5;
+      this.house(hx, hy, hz, size, size, w, hasChest, salt ^ i);
+      this.path(cxp, czp, hx, hz, w);
     }
-    // фонари (светящийся камень на заборе)
-    for (let i = 0; i < 3; i++) {
+
+    // ферма с грядками и водой
+    const fa = vr() * Math.PI * 2;
+    const fxx = Math.floor(cxp + Math.cos(fa) * 12);
+    const fzz = Math.floor(czp + Math.sin(fa) * 12);
+    this.farm(fxx, fzz, w);
+
+    // фонари вдоль центра
+    for (let i = 0; i < 4; i++) {
       const a = vr() * Math.PI * 2;
       const d = 4 + vr() * 10;
       const lx = Math.floor(cxp + Math.cos(a) * d);
@@ -534,17 +654,46 @@ export class World {
     }
   }
 
-  private house(x: number, y: number, z: number, sx: number, sz: number, w: (x: number, y: number, z: number, id: number) => void, well: boolean) {
+  private well(x: number, y: number, z: number, w: (x: number, y: number, z: number, id: number) => void) {
     const floor = y + 1;
-    if (well) {
-      for (let dx = -1; dx <= 1; dx++)
-        for (let dz = -1; dz <= 1; dz++) {
-          w(x + dx, floor - 1, z + dz, STONE);
-          if (Math.abs(dx) === 1 || Math.abs(dz) === 1) w(x + dx, floor, z + dz, STONE);
-          else w(x + dx, floor - 1, z + dz, WATER);
-        }
-      return;
+    for (let dx = -1; dx <= 1; dx++)
+      for (let dz = -1; dz <= 1; dz++) {
+        w(x + dx, floor - 1, z + dz, STONE);
+        if (Math.abs(dx) === 1 || Math.abs(dz) === 1) w(x + dx, floor, z + dz, STONE);
+      }
+    w(x, floor - 1, z, WATER);
+    // навес
+    w(x - 1, floor + 1, z - 1, FENCE);
+    w(x + 1, floor + 1, z + 1, FENCE);
+    for (let dx = -1; dx <= 1; dx++)
+      for (let dz = -1; dz <= 1; dz++) w(x + dx, floor + 2, z + dz, DARK_PLANKS);
+  }
+
+  /** Грядки: ряды земли с водным каналом и забором */
+  private farm(x: number, z: number, w: (x: number, y: number, z: number, id: number) => void) {
+    for (let dx = 0; dx < 6; dx++) {
+      for (let dz = 0; dz < 4; dz++) {
+        const h = this.heightAt(x + dx, z + dz);
+        if (h <= SEA_LEVEL) continue;
+        const id = dz === 1 ? WATER : DIRT;
+        w(x + dx, h, z + dz, id);
+      }
     }
+    // забор по периметру
+    for (let dx = -1; dx <= 6; dx++) {
+      for (const dz of [-1, 4]) {
+        const h = this.heightAt(x + dx, z + dz);
+        if (h > SEA_LEVEL) w(x + dx, h + 1, z + dz, FENCE);
+      }
+    }
+  }
+
+  private house(
+    x: number, y: number, z: number, sx: number, sz: number,
+    w: (x: number, y: number, z: number, id: number) => void,
+    withChest: boolean, chestSalt: number,
+  ) {
+    const floor = y + 1;
     const wall = PLANKS;
     const roof = DARK_PLANKS;
     for (let dx = 0; dx < sx; dx++) {
@@ -554,9 +703,13 @@ export class World {
         w(bx, floor - 1, bz, STONE);
         if (edge) {
           const doorHere = dx === Math.floor(sx / 2) && dz === sz - 1;
+          const windowHere = dz === Math.floor(sz / 2) && (dx === 0 || dx === sx - 1);
           if (doorHere) {
             w(bx, floor, bz, DOOR_BOT);
             w(bx, floor + 1, bz, DOOR_TOP);
+          } else if (windowHere) {
+            w(bx, floor, bz, wall);
+            w(bx, floor + 1, bz, GLASS);
           } else {
             w(bx, floor, bz, wall);
             w(bx, floor + 1, bz, wall);
@@ -567,6 +720,12 @@ export class World {
         }
         w(bx, floor + 2, bz, roof);
       }
+    }
+    // сундук в углу
+    if (withChest) {
+      const cx = x + 1, cz = z + 1;
+      w(cx, floor, cz, CHEST);
+      this.seedChest(cx, floor, cz, "village", chestSalt);
     }
   }
 
@@ -634,6 +793,98 @@ export class World {
     w(cxp, cy + 2, czp, AIR);
     w(cxp - 1, cy + 1, czp, FENCE);
     w(cxp + 1, cy + 1, czp, FENCE);
+  }
+
+  /** Древний данж: подземная комната из замшелого кирпича с сундуком */
+  private genDungeon(gx: number, gz: number, N: number, w: (x: number, y: number, z: number, id: number) => void) {
+    const salt = this.seed ^ 0xdd01;
+    const r = hash2(gx, gz, salt);
+    if (r > 0.55) return;
+    const cxp = gx * N + 24 + Math.floor(hash2(gx, gz, salt ^ 1) * (N - 48));
+    const czp = gz * N + 24 + Math.floor(hash2(gx, gz, salt ^ 2) * (N - 48));
+    const surf = this.heightAt(cxp, czp);
+    if (surf <= SEA_LEVEL + 1) return;
+    const dr = mulberry32(hash2(gx, gz, salt ^ 3));
+    // комната на глубине
+    const ry = Math.max(4, surf - 9 - Math.floor(dr() * 5));
+    const RW = 4, RH = 3; // полуширина, высота
+    for (let dx = -RW - 1; dx <= RW + 1; dx++) {
+      for (let dz = -RW - 1; dz <= RW + 1; dz++) {
+        for (let dy = -1; dy <= RH; dy++) {
+          const bx = cxp + dx, bz = czp + dz, by = ry + dy;
+          if (by <= 0) continue;
+          const wall = Math.abs(dx) === RW + 1 || Math.abs(dz) === RW + 1 || dy === -1 || dy === RH;
+          let id: number;
+          if (wall) {
+            const mossy = hash3(bx, by, bz, salt ^ 4) < 0.4;
+            const chisel = (Math.abs(dx) === RW + 1 && Math.abs(dz) === RW + 1);
+            id = chisel ? CHISELED_STONE_BRICK : mossy ? MOSSY_STONE_BRICK : STONE_BRICK;
+          } else {
+            id = AIR;
+          }
+          if (this.get(bx, by, bz) !== BEDROCK) w(bx, by, bz, id);
+        }
+      }
+    }
+    // сундук в центре
+    w(cxp, ry, czp, CHEST);
+    this.seedChest(cxp, ry, czp, "dungeon", salt ^ 5);
+    // факелы-светильники по углам
+    for (const [ox, oz] of [[-RW, -RW], [RW, RW], [-RW, RW], [RW, -RW]]) {
+      w(cxp + ox, ry, czp + oz, GLOWSTONE);
+    }
+    this.addPoi("dungeon", cxp, ry, czp);
+  }
+
+  /** Хижина ведьмы на сваях */
+  private genWitchHut(gx: number, gz: number, N: number, w: (x: number, y: number, z: number, id: number) => void) {
+    const salt = this.seed ^ 0xe770;
+    const r = hash2(gx, gz, salt);
+    if (r > 0.45) return;
+    const cxp = gx * N + 24 + Math.floor(hash2(gx, gz, salt ^ 1) * (N - 48));
+    const czp = gz * N + 24 + Math.floor(hash2(gx, gz, salt ^ 2) * (N - 48));
+    const biome = this.biomeAt(cxp, czp);
+    if (biome !== B_FOREST && biome !== B_PLAINS && biome !== B_TAIGA) return;
+    const gy = this.heightAt(cxp, czp);
+    if (gy <= SEA_LEVEL + 1) return;
+    const floor = gy + 3; // на сваях
+
+    // сваи
+    for (const [ox, oz] of [[0, 0], [4, 0], [0, 4], [4, 4]]) {
+      for (let dy = 1; dy <= 2; dy++) w(cxp + ox, gy + dy, czp + oz, LOG);
+    }
+    // пол 5×5
+    for (let dx = 0; dx < 5; dx++)
+      for (let dz = 0; dz < 5; dz++) w(cxp + dx, floor, czp + dz, DARK_PLANKS);
+    // стены высотой 2 с дверью
+    for (let dx = 0; dx < 5; dx++) {
+      for (let dz = 0; dz < 5; dz++) {
+        const edge = dx === 0 || dz === 0 || dx === 4 || dz === 4;
+        if (!edge) continue;
+        const bx = cxp + dx, bz = czp + dz;
+        const doorHere = dx === 2 && dz === 4;
+        if (doorHere) {
+          w(bx, floor + 1, bz, DOOR_BOT);
+          w(bx, floor + 2, bz, DOOR_TOP);
+        } else {
+          w(bx, floor + 1, bz, DARK_PLANKS);
+          w(bx, floor + 2, bz, DARK_PLANKS);
+        }
+      }
+    }
+    // крыша (ступенькой)
+    for (let dx = -1; dx <= 5; dx++)
+      for (let dz = -1; dz <= 5; dz++) w(cxp + dx, floor + 3, czp + dz, DARK_PLANKS);
+    for (let dx = 0; dx <= 4; dx++)
+      for (let dz = 0; dz <= 4; dz++) w(cxp + dx, floor + 4, czp + dz, DARK_PLANKS);
+    // интерьер: котёл (вода) и сундук
+    w(cxp + 1, floor + 1, czp + 1, WATER);
+    w(cxp + 3, floor + 1, czp + 1, CHEST);
+    this.seedChest(cxp + 3, floor + 1, czp + 1, "hut", salt ^ 6);
+    // лестница-заборчик к двери
+    w(cxp + 2, gy + 1, czp + 5, FENCE);
+    w(cxp + 2, gy + 2, czp + 5, FENCE);
+    this.addPoi("hut", cxp + 2, floor + 1, czp + 2);
   }
 
   private treeSpruce(x: number, gh: number, z: number, w: (x: number, y: number, z: number, id: number) => void) {

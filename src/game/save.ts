@@ -33,6 +33,10 @@ export interface WorldRecord {
   edits: [number, number, number, number][];
   /** уровни текущей воды [x, y, z, level] */
   water?: [number, number, number, number][];
+  /** содержимое сундуков [x, y, z, слоты] */
+  chests?: [number, number, number, Slot[]][];
+  /** дальность прорисовки в чанках */
+  renderDist?: number;
   player: PlayerSave;
   inv: InvSave;
   /** v1 (устаревшее): сжатый массив блоков конечного мира */
@@ -42,6 +46,7 @@ export interface WorldRecord {
 export interface RestoreData {
   edits: [number, number, number, number][];
   water?: [number, number, number, number][];
+  chests?: [number, number, number, Slot[]][];
   player: PlayerSave;
   inv: InvSave;
 }

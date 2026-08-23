@@ -1,20 +1,26 @@
 import * as THREE from "three";
 import type { World } from "./world";
 import {
-  BLOCKS, GRASS, DIRT, SAND, SNOW, WATER, AIR,
+  BLOCKS, GRASS, DIRT, SAND, SNOW, WATER, AIR, GLOWSTONE,
   PLANKS, FENCE, COBBLE, BOOKSHELF, CRAFTING_TABLE, FURNACE,
 } from "./blocks";
-import { APPLE, PORK, BEEF, CHICKEN, FEATHER } from "./inventory";
+import { APPLE, PORK, BEEF, CHICKEN, FEATHER, ENDER_PEARL } from "./inventory";
 
 /** Дополнительный дроп (перья с кур) */
 export const EXTRA_DROP: Partial<Record<string, { id: number; n: [number, number] }>> = {
   chicken: { id: FEATHER, n: [0, 2] },
 };
 
+/** Дроп ведьмы: жемчуг + светящийся камень */
+export const WITCH_DROPS: { id: number; n: [number, number] }[] = [
+  { id: ENDER_PEARL, n: [1, 1] },
+  { id: GLOWSTONE, n: [1, 2] },
+];
+
 export type MobKind =
   | "pig" | "cow" | "chicken" | "sheep"
   | "zombie" | "skeleton" | "creeper" | "spider"
-  | "villager" | "pillager";
+  | "villager" | "pillager" | "witch";
 
 export const FOOD_DROP: Partial<Record<MobKind, { id: number; n: [number, number] }>> = {
   pig: { id: PORK, n: [1, 2] },
@@ -28,6 +34,8 @@ interface MobDef {
   hp: number;
   speed: number;
   hostile: boolean;
+  /** горит ли на солнце (по умолчанию да для враждебных) */
+  burns?: boolean;
 }
 
 const DEFS: Record<MobKind, MobDef> = {
@@ -41,6 +49,7 @@ const DEFS: Record<MobKind, MobDef> = {
   pillager: { w: 0.6, h: 1.8, hp: 22, speed: 2.1, hostile: true },
   creeper: { w: 0.55, h: 1.6, hp: 18, speed: 2.3, hostile: true },
   spider: { w: 1.2, h: 0.72, hp: 14, speed: 2.5, hostile: true },
+  witch: { w: 0.6, h: 1.8, hp: 26, speed: 1.9, hostile: true, burns: false },
 };
 
 export interface MobCtx {
@@ -220,6 +229,35 @@ function buildModel(kind: MobKind): { group: THREE.Group; parts: Parts } {
     for (const x of [-0.13, 0.13]) {
       const l = limb(0.2, 0.62, 0.2, 0x4a3c30);
       l.position.set(x, 0.62, 0);
+      g.add(l);
+      parts.legs.push(l);
+    }
+  } else if (kind === "witch") {
+    // ведьма: фиолетовая мантия и остроконечная шляпа
+    const skin = 0xc8a882;
+    const robe = 0x4a2e6e;
+    const head = box(0.46, 0.46, 0.46, skin);
+    head.position.set(0, 1.56, 0);
+    const nose = box(0.1, 0.16, 0.1, 0xb8987a);
+    nose.position.set(0, 1.5, 0.26);
+    const hat1 = box(0.58, 0.1, 0.58, robe);
+    hat1.position.set(0, 1.84, 0);
+    const hat2 = box(0.42, 0.14, 0.42, robe);
+    hat2.position.set(0, 1.95, 0);
+    const hat3 = box(0.28, 0.12, 0.28, robe);
+    hat3.position.set(0.05, 2.06, 0.03);
+    const body = box(0.48, 0.62, 0.26, robe);
+    body.position.set(0, 1.02, 0);
+    g.add(head, nose, hat1, hat2, hat3, body);
+    for (const x of [-0.33, 0.33]) {
+      const a = limb(0.16, 0.62, 0.16, robe);
+      a.position.set(x, 1.28, 0);
+      g.add(a);
+      parts.arms.push(a);
+    }
+    for (const x of [-0.12, 0.12]) {
+      const l = limb(0.2, 0.7, 0.2, 0x3a2456);
+      l.position.set(x, 0.7, 0);
       g.add(l);
       parts.legs.push(l);
     }
