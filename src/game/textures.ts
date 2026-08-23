@@ -1,7 +1,7 @@
 // Процедурный атлас пиксельных текстур 16x16 (в духе Classic 2009)
 export const TILE = 16;
 export const ATLAS_COLS = 8;
-export const ATLAS_ROWS = 6;
+export const ATLAS_ROWS = 8;
 
 export const T = {
   grassTop: 0,
@@ -51,6 +51,18 @@ export const T = {
   chestFront: 44,
   chestSide: 45,
   chestTop: 46,
+  swampGrassTop: 48,
+  swampGrassSide: 49,
+  ironBars: 50,
+  lilyPad: 51,
+  cauldronTop: 52,
+  cauldronSide: 53,
+  mushroomRed: 54,
+  mushroomBrown: 55,
+  cobweb: 56,
+  pumpkinSide: 57,
+  pumpkinTop: 58,
+  pumpkinFace: 59,
 } as const;
 
 function mulberry32(seed: number) {
@@ -630,6 +642,154 @@ function paintAtlas(): HTMLCanvasElement {
         if (edge) px(T.chestTop, x, y, 96 + v * 0.5, 66 + v * 0.5, 32 + v * 0.5);
         else if (mid) px(T.chestTop, x, y, 118 + v * 0.6, 84 + v * 0.6, 42 + v * 0.6);
         else px(T.chestTop, x, y, 150 + v, 106 + v, 54 + v);
+      }
+  }
+  // 48 — болотная трава (верх, тёмно-зелёная)
+  {
+    const rnd = mulberry32(501);
+    for (let y = 0; y < TILE; y++)
+      for (let x = 0; x < TILE; x++) {
+        const v = (rnd() - 0.5) * 22;
+        px(T.swampGrassTop, x, y, 72 + v * 0.6, 106 + v, 52 + v * 0.5);
+      }
+  }
+  // 49 — болотная трава (бок)
+  {
+    const rnd = mulberry32(502);
+    for (let y = 0; y < TILE; y++)
+      for (let x = 0; x < TILE; x++) {
+        const v = (rnd() - 0.5) * 18;
+        if (y < 3) px(T.swampGrassSide, x, y, 72 + v * 0.6, 106 + v, 52 + v * 0.5);
+        else px(T.swampGrassSide, x, y, 122 + v, 90 + v, 60 + v);
+      }
+  }
+  // 50 — железная решётка
+  {
+    const rnd = mulberry32(503);
+    for (let y = 0; y < TILE; y++)
+      for (let x = 0; x < TILE; x++) {
+        const v = (rnd() - 0.5) * 20;
+        const bar = x % 4 === 2 || y % 4 === 2;
+        if (bar) px(T.ironBars, x, y, 140 + v, 140 + v, 148 + v);
+        else px(T.ironBars, x, y, 0, 0, 0, 0);
+      }
+  }
+  // 51 — кувшинка
+  {
+    const rnd = mulberry32(504);
+    for (let y = 0; y < TILE; y++)
+      for (let x = 0; x < TILE; x++) {
+        const dx = x - 7.5, dy = y - 7.5;
+        const d = Math.sqrt(dx * dx + dy * dy);
+        const v = (rnd() - 0.5) * 20;
+        const notch = Math.atan2(dy, dx);
+        const cut = d > 4 && notch > -0.4 && notch < 0.4;
+        if (d < 7.4 && !cut) px(T.lilyPad, x, y, 52 + v * 0.5, 130 + v, 48 + v * 0.5);
+        else if (d < 7.4 && cut) px(T.lilyPad, x, y, 0, 0, 0, 0);
+        else px(T.lilyPad, x, y, 0, 0, 0, 0);
+      }
+  }
+  // 52 — котёл (верх)
+  {
+    const rnd = mulberry32(505);
+    for (let y = 0; y < TILE; y++)
+      for (let x = 0; x < TILE; x++) {
+        const v = (rnd() - 0.5) * 16;
+        const dx = x - 7.5, dy = y - 7.5;
+        const d = Math.sqrt(dx * dx + dy * dy);
+        const rim = d >= 6 && d < 8;
+        const water = d < 6;
+        if (water) px(T.cauldronTop, x, y, 60 + v * 0.4, 110 + v, 90 + v);
+        else if (rim) px(T.cauldronTop, x, y, 60 + v, 60 + v, 66 + v);
+        else px(T.cauldronTop, x, y, 44 + v, 44 + v, 50 + v);
+      }
+  }
+  // 53 — котёл (бок)
+  {
+    const rnd = mulberry32(506);
+    for (let y = 0; y < TILE; y++)
+      for (let x = 0; x < TILE; x++) {
+        const v = (rnd() - 0.5) * 14;
+        const leg = y >= 13 && (x < 2 || x > 13);
+        const band = y === 4 || y === 11;
+        if (leg) px(T.cauldronSide, x, y, 0, 0, 0, 0);
+        else if (band) px(T.cauldronSide, x, y, 84 + v, 84 + v, 92 + v);
+        else px(T.cauldronSide, x, y, 56 + v, 56 + v, 62 + v);
+      }
+  }
+  // 54 — красный гриб
+  {
+    const rnd = mulberry32(507);
+    for (let y = 0; y < TILE; y++)
+      for (let x = 0; x < TILE; x++) {
+        const v = (rnd() - 0.5) * 14;
+        const cap = y >= 3 && y <= 8 && Math.abs(x - 7.5) < (9 - y) * 1.1 && y >= 9 - Math.abs(x - 7.5);
+        const stem = y > 8 && y <= 13 && x >= 6 && x <= 9;
+        const spot = cap && ((x === 5 && y === 5) || (x === 10 && y === 6) || (x === 8 && y === 4));
+        if (cap) px(T.mushroomRed, x, y, spot ? 240 : 196 + v, 40 + v * 0.4, 36 + v * 0.4);
+        else if (stem) px(T.mushroomRed, x, y, 226 + v, 216 + v, 198 + v);
+        else px(T.mushroomRed, x, y, 0, 0, 0, 0);
+      }
+  }
+  // 55 — коричневый гриб
+  {
+    const rnd = mulberry32(508);
+    for (let y = 0; y < TILE; y++)
+      for (let x = 0; x < TILE; x++) {
+        const v = (rnd() - 0.5) * 14;
+        const cap = y >= 4 && y <= 9 && y >= 10 - Math.abs(x - 7.5) * 1.2;
+        const stem = y > 9 && y <= 13 && x >= 6 && x <= 9;
+        if (cap) px(T.mushroomBrown, x, y, 150 + v, 112 + v, 78 + v);
+        else if (stem) px(T.mushroomBrown, x, y, 210 + v, 200 + v, 182 + v);
+        else px(T.mushroomBrown, x, y, 0, 0, 0, 0);
+      }
+  }
+  // 56 — паутина
+  {
+    const rnd = mulberry32(509);
+    for (let y = 0; y < TILE; y++)
+      for (let x = 0; x < TILE; x++) {
+        const v = (rnd() - 0.5) * 16;
+        const diag1 = Math.abs(x - y) <= 1;
+        const diag2 = Math.abs(x + y - 15) <= 1;
+        const ring = Math.abs(Math.max(Math.abs(x - 7.5), Math.abs(y - 7.5)) - 4) < 1.2;
+        if (diag1 || diag2 || ring) px(T.cobweb, x, y, 224 + v, 224 + v, 228 + v);
+        else px(T.cobweb, x, y, 0, 0, 0, 0);
+      }
+  }
+  // 57 — тыква (бок)
+  {
+    const rnd = mulberry32(510);
+    for (let y = 0; y < TILE; y++)
+      for (let x = 0; x < TILE; x++) {
+        const v = (rnd() - 0.5) * 16;
+        const ridge = x % 4 === 0;
+        px(T.pumpkinSide, x, y, 206 + v + (ridge ? -30 : 0), 116 + v * 0.7 + (ridge ? -20 : 0), 30 + v * 0.5);
+      }
+  }
+  // 58 — тыква (верх со стеблем)
+  {
+    const rnd = mulberry32(511);
+    for (let y = 0; y < TILE; y++)
+      for (let x = 0; x < TILE; x++) {
+        const v = (rnd() - 0.5) * 14;
+        const stem = Math.abs(x - 7.5) < 2 && Math.abs(y - 7.5) < 2;
+        px(T.pumpkinTop, x, y, stem ? 96 + v : 196 + v, stem ? 70 + v : 110 + v * 0.7, stem ? 40 + v : 26 + v * 0.5);
+      }
+  }
+  // 59 — тыква (морда)
+  {
+    const rnd = mulberry32(512);
+    for (let y = 0; y < TILE; y++)
+      for (let x = 0; x < TILE; x++) {
+        const v = (rnd() - 0.5) * 14;
+        const eye = (Math.abs(x - 4.5) < 1.5 && y >= 5 && y <= 7) || (Math.abs(x - 10.5) < 1.5 && y >= 5 && y <= 7);
+        const mouth = y >= 10 && y <= 11 && x >= 3 && x <= 12 && ((x + y) % 2 === 0);
+        if (eye || mouth) px(T.pumpkinFace, x, y, 20 + v * 0.4, 12 + v * 0.3, 6);
+        else {
+          const ridge = x % 4 === 0;
+          px(T.pumpkinFace, x, y, 206 + v + (ridge ? -30 : 0), 116 + v * 0.7 + (ridge ? -20 : 0), 30 + v * 0.5);
+        }
       }
   }
   return c;

@@ -51,6 +51,14 @@ export const DOOR_TOP = 44;
 export const DOOR_BOT_O = 45;
 export const DOOR_TOP_O = 46;
 export const CHEST = 47;
+export const IRON_BARS = 48;
+export const LILY_PAD = 49;
+export const CAULDRON = 50;
+export const MUSHROOM_RED = 51;
+export const MUSHROOM_BROWN = 52;
+export const COBWEB = 53;
+export const PUMPKIN = 54;
+export const SWAMP_GRASS = 55;
 
 export const SLABS = [OAK_SLAB, STONE_SLAB, COBBLE_SLAB, SANDSTONE_SLAB, BRICK_SLAB, STONE_BRICK_SLAB];
 export const DOORS = [DOOR_BOT, DOOR_TOP, DOOR_BOT_O, DOOR_TOP_O];
@@ -132,6 +140,14 @@ export const BLOCKS: Record<number, BlockDef> = {
   [DOOR_BOT_O]: { id: DOOR_BOT_O, name: "Дверь (низ, открыта)", tiles: [T.blank, T.blank, T.blank], solid: false, opaque: false, transparent: true, breakable: true, sound: "wood", hardness: 1.5, minPick: 0 },
   [DOOR_TOP_O]: { id: DOOR_TOP_O, name: "Дверь (верх, открыта)", tiles: [T.blank, T.blank, T.blank], solid: false, opaque: false, transparent: true, breakable: true, sound: "wood", hardness: 1.5, minPick: 0 },
   [CHEST]: { id: CHEST, name: "Сундук", tiles: [T.chestTop, T.chestTop, T.chestFront], solid: true, opaque: true, breakable: true, sound: "wood", hardness: 1.8, minPick: 0 },
+  [IRON_BARS]: { id: IRON_BARS, name: "Железная решётка", tiles: [T.ironBars, T.ironBars, T.ironBars], solid: true, opaque: false, cutout: true, breakable: true, sound: "hard", hardness: 4, minPick: 1 },
+  [LILY_PAD]: { id: LILY_PAD, name: "Кувшинка", tiles: [T.lilyPad, T.lilyPad, T.lilyPad], solid: false, opaque: false, transparent: true, breakable: true, sound: "plant", hardness: 0.1, minPick: 0, height: 0.06 },
+  [CAULDRON]: { id: CAULDRON, name: "Котёл", tiles: [T.cauldronTop, T.cauldronSide, T.cauldronSide], solid: true, opaque: false, cutout: true, breakable: true, sound: "hard", hardness: 3, minPick: 1 },
+  [MUSHROOM_RED]: { id: MUSHROOM_RED, name: "Красный гриб", tiles: [T.mushroomRed, T.mushroomRed, T.mushroomRed], solid: false, opaque: false, cutout: true, breakable: true, sound: "plant", hardness: 0.1, minPick: 0 },
+  [MUSHROOM_BROWN]: { id: MUSHROOM_BROWN, name: "Коричневый гриб", tiles: [T.mushroomBrown, T.mushroomBrown, T.mushroomBrown], solid: false, opaque: false, cutout: true, breakable: true, sound: "plant", hardness: 0.1, minPick: 0 },
+  [COBWEB]: { id: COBWEB, name: "Паутина", tiles: [T.cobweb, T.cobweb, T.cobweb], solid: false, opaque: false, cutout: true, breakable: true, sound: "plant", hardness: 0.4, minPick: 0 },
+  [PUMPKIN]: { id: PUMPKIN, name: "Тыква", tiles: [T.pumpkinTop, T.pumpkinTop, T.pumpkinFace], solid: true, opaque: true, breakable: true, sound: "plant", hardness: 1, minPick: 0 },
+  [SWAMP_GRASS]: { id: SWAMP_GRASS, name: "Болотная трава", tiles: [T.swampGrassTop, T.dirt, T.swampGrassSide], solid: true, opaque: true, breakable: true, sound: "soft", hardness: 0.6, minPick: 0 },
 };
 
 export type GameMode = "creative" | "survival";

@@ -1,8 +1,9 @@
 import {
-  AIR, BEDROCK, BIRCH_LOG, BLOCKS, CACTUS, CHEST, CHISELED_STONE_BRICK, CLAY, COAL,
-  DARK_PLANKS, DIAMOND_ORE, DIRT, DOOR_BOT, DOOR_TOP, FENCE, GLASS, GLOWSTONE, GOLD_ORE,
-  GRASS, GRAVEL, IRON_ORE, LEAVES, LOG, MOSSY_STONE_BRICK, PLANKS, RAIL, SAND, SANDSTONE,
-  SNOW, SPRUCE_LEAVES, STONE, STONE_BRICK, WATER,
+  AIR, BEDROCK, BIRCH_LOG, BLOCKS, CACTUS, CAULDRON, CHEST, CHISELED_STONE_BRICK, CLAY,
+  COAL, COBBLE, COBWEB, CRAFTING_TABLE, DARK_PLANKS, DIAMOND_ORE, DIRT, DOOR_BOT, DOOR_TOP,
+  FENCE, GLASS, GLOWSTONE, GOLD_ORE, GRASS, GRAVEL, IRON_BARS, IRON_ORE, LEAVES,
+  LILY_PAD, LOG, MOSSY_STONE_BRICK, MUSHROOM_BROWN, MUSHROOM_RED, PLANKS, PUMPKIN,
+  RAIL, SAND, SANDSTONE, SNOW, SPRUCE_LEAVES, STONE, STONE_BRICK, SWAMP_GRASS, WATER,
   type WorldType,
 } from "./blocks";
 import {
@@ -91,6 +92,7 @@ const B_FOREST = 1;
 const B_TAIGA = 2;
 const B_SNOWY = 3;
 const B_DESERT = 4;
+const B_SWAMP = 5;
 
 interface Preset { base: number; amp: number; ridge: number }
 const PRESETS: Record<WorldType, Preset> = {
@@ -328,6 +330,12 @@ export class World {
       const mask = smooth(0.38, 0.62, isle);
       h = SEA_LEVEL - 6 + mask * (h - (SEA_LEVEL - 6) + 8);
     }
+    // болото: плоская низина у уровня моря с заводями
+    const t = fbm(x * 0.006, z * 0.006, this.seed ^ 0xa1, 3);
+    const m = fbm(x * 0.007, z * 0.007, this.seed ^ 0xb2, 3);
+    if (!(t > 0.63 && m < 0.45) && !(t < 0.3) && t < 0.58 && m > 0.7) {
+      h = h * 0.3 + (SEA_LEVEL + 0.4) * 0.7;
+    }
     const hi = Math.max(2, Math.min(SY - 12, Math.floor(h)));
     this.heights.set(key, hi);
     return hi;
@@ -342,6 +350,7 @@ export class World {
     let b: number;
     if (t > 0.63 && m < 0.45) b = B_DESERT;
     else if (t < 0.3) b = m > 0.5 ? B_TAIGA : B_SNOWY;
+    else if (t < 0.58 && m > 0.7) b = B_SWAMP;
     else b = m > 0.52 ? B_FOREST : B_PLAINS;
     this.biomeCache.set(key, b);
     return b;
@@ -406,8 +415,9 @@ export class World {
           let id: number;
           if (y === 0) id = BEDROCK;
           else if (y === gh) {
-            if (biome === B_DESERT) id = gh <= SEA_LEVEL + 1 ? SAND : SAND;
+            if (biome === B_DESERT) id = SAND;
             else if (biome === B_SNOWY || biome === B_TAIGA) id = gh <= SEA_LEVEL ? SAND : SNOW;
+            else if (biome === B_SWAMP) id = gh <= SEA_LEVEL ? DIRT : SWAMP_GRASS;
             else id = gh <= SEA_LEVEL ? SAND : GRASS;
           } else if (y >= gh - 3) {
             if (biome === B_DESERT) id = y >= gh - 2 ? SAND : SANDSTONE;
@@ -423,9 +433,18 @@ export class World {
           for (let y = gh + 1; y <= SEA_LEVEL; y++) w(x, y, z, WATER);
         }
         // пляжный песок у воды
-        if (gh > SEA_LEVEL && gh <= SEA_LEVEL + 1 && biome !== B_DESERT) {
+        if (gh > SEA_LEVEL && gh <= SEA_LEVEL + 1 && biome !== B_DESERT && biome !== B_SWAMP) {
           w(x, gh, z, SAND);
           w(x, gh - 1, z, SAND);
+        }
+        // болото: кувшинки на воде, грибы на земле
+        if (biome === B_SWAMP) {
+          if (gh < SEA_LEVEL && hash2(x, z, this.seed ^ 0xf1) < 0.3) w(x, SEA_LEVEL + 1, z, LILY_PAD);
+          else if (gh > SEA_LEVEL) {
+            const mr = hash2(x, z, this.seed ^ 0xf2);
+            if (mr < 0.05) w(x, gh + 1, z, MUSHROOM_RED);
+            else if (mr < 0.1) w(x, gh + 1, z, MUSHROOM_BROWN);
+          }
         }
       }
     }
@@ -496,12 +515,16 @@ export class World {
         else if (biome === B_TAIGA) prob = 0.42;
         else if (biome === B_PLAINS) prob = 0.07;
         else if (biome === B_SNOWY) prob = 0.1;
+        else if (biome === B_SWAMP) prob = 0.3;
         if (r >= prob) continue;
         const gh = this.heightAt(jx, jz);
         if (gh <= SEA_LEVEL || gh > SY - 14) continue;
         const top = this.get(jx, gh, jz);
         const kind = hash2(gx, gz, salt ^ 3);
-        if (biome === B_TAIGA || (biome === B_SNOWY && kind < 0.7)) {
+        if (biome === B_SWAMP) {
+          if (top !== SWAMP_GRASS && top !== DIRT && top !== GRASS) continue;
+          this.treeSwamp(jx, gh, jz, w);
+        } else if (biome === B_TAIGA || (biome === B_SNOWY && kind < 0.7)) {
           if (top !== SNOW && top !== GRASS) continue;
           this.treeSpruce(jx, gh, jz, w);
         } else if (biome === B_FOREST) {
@@ -565,6 +588,27 @@ export class World {
     for (let y = gh + 1; y <= gh + h; y++) w(x, y, z, BIRCH_LOG);
     this.blob(x, gh + h, z, 2, LEAVES, w);
     this.blob(x, gh + h + 1, z, 1, LEAVES, w);
+  }
+
+  /** Болотное дерево: раскидистый дуб с висящими лианами */
+  private treeSwamp(x: number, gh: number, z: number, w: (x: number, y: number, z: number, id: number) => void) {
+    const h = 5 + Math.floor(hash2(x, z, this.seed ^ 0x5e) * 2);
+    for (let y = gh + 1; y <= gh + h; y++) w(x, y, z, LOG);
+    this.blob(x, gh + h, z, 2, LEAVES, w);
+    this.blob(x, gh + h + 1, z, 2, LEAVES, w);
+    // лианы: свисающая листва под кроной
+    for (let dx = -2; dx <= 2; dx++) {
+      for (let dz = -2; dz <= 2; dz++) {
+        if (Math.abs(dx) + Math.abs(dz) > 3) continue;
+        if (hash3(x + dx, gh, z + dz, this.seed ^ 0x6f) < 0.45) {
+          const len = 1 + Math.floor(hash3(x + dx, 0, z + dz, this.seed ^ 0x70) * 3);
+          for (let dy = 1; dy <= len; dy++) {
+            const vy = gh + h - 1 - dy;
+            if (vy > gh + 1 && this.get(x + dx, vy, z + dz) === AIR) w(x + dx, vy, z + dz, LEAVES);
+          }
+        }
+      }
+    }
   }
 
   // ---------- структуры ----------
@@ -686,6 +730,16 @@ export class World {
         if (h > SEA_LEVEL) w(x + dx, h + 1, z + dz, FENCE);
       }
     }
+    // пугало: забор + тыква-голова, и пара тыкв на грядках
+    const h0 = this.heightAt(x + 6, z + 2);
+    if (h0 > SEA_LEVEL) {
+      w(x + 6, h0 + 1, z + 2, FENCE);
+      w(x + 6, h0 + 2, z + 2, PUMPKIN);
+    }
+    for (const [ox, oz] of [[1, 3], [4, 0]]) {
+      const hp = this.heightAt(x + ox, z + oz);
+      if (hp > SEA_LEVEL) w(x + ox, hp + 1, z + oz, PUMPKIN);
+    }
   }
 
   private house(
@@ -709,7 +763,7 @@ export class World {
             w(bx, floor + 1, bz, DOOR_TOP);
           } else if (windowHere) {
             w(bx, floor, bz, wall);
-            w(bx, floor + 1, bz, GLASS);
+            w(bx, floor + 1, bz, hash2(bx, bz, chestSalt) < 0.35 ? IRON_BARS : GLASS);
           } else {
             w(bx, floor, bz, wall);
             w(bx, floor + 1, bz, wall);
@@ -721,6 +775,9 @@ export class World {
         w(bx, floor + 2, bz, roof);
       }
     }
+    // дымоход: булыжник + светящийся камень на крыше
+    w(x + 1, floor + 3, z + 1, COBBLE);
+    w(x + 1, floor + 4, z + 1, GLOWSTONE);
     // сундук в углу
     if (withChest) {
       const cx = x + 1, cz = z + 1;
@@ -826,13 +883,26 @@ export class World {
         }
       }
     }
-    // сундук в центре
+    // сундук в центре, окружённый клеткой спаунера
     w(cxp, ry, czp, CHEST);
     this.seedChest(cxp, ry, czp, "dungeon", salt ^ 5);
+    // клетка спаунера: железные решётки вокруг сундука (2 блока высотой)
+    for (let dx = -1; dx <= 1; dx++)
+      for (let dz = -1; dz <= 1; dz++) {
+        if (dx === 0 && dz === 0) continue;
+        w(cxp + dx, ry, czp + dz, IRON_BARS);
+        w(cxp + dx, ry + 1, czp + dz, IRON_BARS);
+      }
     // факелы-светильники по углам
     for (const [ox, oz] of [[-RW, -RW], [RW, RW], [-RW, RW], [RW, -RW]]) {
       w(cxp + ox, ry, czp + oz, GLOWSTONE);
     }
+    // паутина в случайных местах комнаты
+    for (let dx = -RW; dx <= RW; dx++)
+      for (let dz = -RW; dz <= RW; dz++) {
+        if (Math.abs(dx) <= 1 && Math.abs(dz) <= 1) continue;
+        if (hash3(cxp + dx, ry, czp + dz, salt ^ 6) < 0.12) w(cxp + dx, ry, czp + dz, COBWEB);
+      }
     this.addPoi("dungeon", cxp, ry, czp);
   }
 
@@ -844,14 +914,18 @@ export class World {
     const cxp = gx * N + 24 + Math.floor(hash2(gx, gz, salt ^ 1) * (N - 48));
     const czp = gz * N + 24 + Math.floor(hash2(gx, gz, salt ^ 2) * (N - 48));
     const biome = this.biomeAt(cxp, czp);
-    if (biome !== B_FOREST && biome !== B_PLAINS && biome !== B_TAIGA) return;
+    const inSwamp = biome === B_SWAMP;
+    if (!inSwamp && biome !== B_FOREST) return;
+    if (inSwamp ? r > 0.6 : r > 0.12) return;
     const gy = this.heightAt(cxp, czp);
-    if (gy <= SEA_LEVEL + 1) return;
-    const floor = gy + 3; // на сваях
+    // в болоте хижина стоит на сваях над водой/зибью
+    const base = inSwamp ? Math.max(gy, SEA_LEVEL) : gy;
+    if (!inSwamp && base <= SEA_LEVEL + 1) return;
+    const floor = base + 3; // на сваях
 
-    // сваи
+    // сваи (от дна/земли до пола)
     for (const [ox, oz] of [[0, 0], [4, 0], [0, 4], [4, 4]]) {
-      for (let dy = 1; dy <= 2; dy++) w(cxp + ox, gy + dy, czp + oz, LOG);
+      for (let dy = gy + 1; dy <= base + 2; dy++) w(cxp + ox, dy, czp + oz, LOG);
     }
     // пол 5×5
     for (let dx = 0; dx < 5; dx++)
@@ -877,13 +951,20 @@ export class World {
       for (let dz = -1; dz <= 5; dz++) w(cxp + dx, floor + 3, czp + dz, DARK_PLANKS);
     for (let dx = 0; dx <= 4; dx++)
       for (let dz = 0; dz <= 4; dz++) w(cxp + dx, floor + 4, czp + dz, DARK_PLANKS);
-    // интерьер: котёл (вода) и сундук
-    w(cxp + 1, floor + 1, czp + 1, WATER);
+    // интерьер: котёл с зельем и сундук
+    w(cxp + 1, floor + 1, czp + 1, CAULDRON);
     w(cxp + 3, floor + 1, czp + 1, CHEST);
     this.seedChest(cxp + 3, floor + 1, czp + 1, "hut", salt ^ 6);
+    // верстак у стены
+    w(cxp + 1, floor + 1, czp + 3, CRAFTING_TABLE);
     // лестница-заборчик к двери
-    w(cxp + 2, gy + 1, czp + 5, FENCE);
-    w(cxp + 2, gy + 2, czp + 5, FENCE);
+    w(cxp + 2, base + 1, czp + 5, FENCE);
+    w(cxp + 2, base + 2, czp + 5, FENCE);
+    // декор: тыква у входа, грибы и котёл снаружи
+    w(cxp + 2, base + 1, czp + 6, PUMPKIN);
+    w(cxp + 4, base + 1, czp + 6, MUSHROOM_RED);
+    w(cxp, base + 1, czp + 6, MUSHROOM_BROWN);
+    w(cxp - 1, base + 1, czp + 3, CAULDRON);
     this.addPoi("hut", cxp + 2, floor + 1, czp + 2);
   }
 

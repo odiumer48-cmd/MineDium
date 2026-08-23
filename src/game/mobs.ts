@@ -359,6 +359,7 @@ export class Mob {
     world: World,
     ctx: MobCtx,
     shootArrow: (from: THREE.Vector3, to: THREE.Vector3) => void,
+    shootPotion: (from: THREE.Vector3, to: THREE.Vector3) => void,
   ) {
     const p = this.group.position;
     const def = this.def;
@@ -433,6 +434,22 @@ export class Mob {
         if (distP < 1.4 && this.attackCd <= 0 && Math.abs(ctx.playerPos.y - p.y) < 1.6) {
           this.attackCd = 0.85;
           ctx.damagePlayer(2);
+        }
+      } else if (this.kind === "witch") {
+        // ведьма: держит дистанцию и кидает зелья
+        if (distP > 10) { this.yaw = faceYaw; wantMove = true; }
+        else if (distP < 4) { this.yaw = faceYaw + Math.PI; wantMove = true; }
+        else this.yaw = faceYaw;
+        if (distP < 16 && this.arrowCd <= 0) {
+          this.arrowCd = 2.0 + Math.random() * 0.6;
+          const from = new THREE.Vector3(p.x, p.y + 1.4, p.z);
+          const to = new THREE.Vector3(
+            ctx.playerPos.x + (Math.random() - 0.5) * 0.5,
+            ctx.playerPos.y + 1.2,
+            ctx.playerPos.z + (Math.random() - 0.5) * 0.5,
+          );
+          shootPotion(from, to);
+          ctx.sound("hiss");
         }
       } else {
         // скелет и разбойник держат дистанцию и стреляют
@@ -571,6 +588,9 @@ export class MobManager {
   private spawnT = 3;
   private arrowGeo = new THREE.BoxGeometry(0.06, 0.06, 0.5);
   private arrowMat = new THREE.MeshBasicMaterial({ color: 0xd8d0b8 });
+  private potions: ArrowEnt[] = [];
+  private potionGeo = new THREE.BoxGeometry(0.14, 0.14, 0.14);
+  private potionMat = new THREE.MeshBasicMaterial({ color: 0x9a4ad8 });
 
   constructor(scene: THREE.Scene) {
     this.scene = scene;
@@ -590,7 +610,7 @@ export class MobManager {
   private canStand(world: World, x: number, z: number): number {
     const top = world.topSolid(x, z);
     const under = world.get(x, top, z);
-    if (under !== GRASS && under !== DIRT && under !== SAND && under !== SNOW) return -1;
+    if (under !== GRASS && under !== DIRT && under !== SAND && under !== SNOW && under !== SWAMP_GRASS) return -1;
     if (world.get(x, top + 1, z) === WATER) return -1;
     if (world.get(x, top + 1, z) !== AIR || world.get(x, top + 2, z) !== AIR) return -1;
     return top + 1.02;
@@ -616,9 +636,10 @@ export class MobManager {
 
   private trySpawn(world: World, ctx: MobCtx) {
     this.lastDaylight = ctx.daylight;
-    let passive = 0, hostile = 0, villagers = 0;
+    let passive = 0, hostile = 0, villagers = 0, witches = 0;
     for (const m of this.mobs) {
-      if (m.kind === "villager") villagers++;
+      if (m.kind === "witch") witches++;
+      else if (m.kind === "villager") villagers++;
       else if (m.def.hostile) hostile++;
       else passive++;
     }
@@ -699,6 +720,20 @@ export class MobManager {
     this.arrows.push({ mesh, vel: dir.multiplyScalar(17), life: 4 });
   }
 
+  private shootPotion(from: THREE.Vector3, to: THREE.Vector3) {
+    const dir = to.clone().sub(from);
+    const dist = dir.length();
+    dir.normalize();
+    dir.x += (Math.random() - 0.5) * 0.04;
+    dir.y += dist * 0.018 + (Math.random() - 0.5) * 0.02;
+    dir.z += (Math.random() - 0.5) * 0.04;
+    dir.normalize();
+    const mesh = new THREE.Mesh(this.potionGeo, this.potionMat);
+    mesh.position.copy(from);
+    this.scene.add(mesh);
+    this.potions.push({ mesh, vel: dir.multiplyScalar(14), life: 4 });
+  }
+
   update(dt: number, world: World, ctx: MobCtx) {
     this.lastDaylight = ctx.daylight;
     this.spawnT -= dt;
@@ -709,7 +744,7 @@ export class MobManager {
 
     for (let i = this.mobs.length - 1; i >= 0; i--) {
       const m = this.mobs[i];
-      m.update(dt, world, ctx, (f, t) => this.shootArrow(f, t));
+      m.update(dt, world, ctx, (f, t) => this.shootArrow(f, t), (f, t) => this.shootPotion(f, t));
       const p = m.group.position;
       if (p.distanceTo(ctx.playerPos) > 54 || p.y < -12) {
         this.scene.remove(m.group);
@@ -762,14 +797,46 @@ export class MobManager {
         this.arrows.splice(i, 1);
       }
     }
+
+    // зелья ведьмы (фиолетовые, крутятся в полёте)
+    for (let i = this.potions.length - 1; i >= 0; i--) {
+      const po = this.potions[i];
+      po.vel.y -= 13 * dt;
+      po.mesh.position.addScaledVector(po.vel, dt);
+      po.mesh.rotation.x += dt * 9;
+      po.mesh.rotation.z += dt * 7;
+      po.life -= dt;
+      const mp = po.mesh.position;
+      const pp = ctx.playerPos;
+      const hitPlayer =
+        Math.abs(mp.x - pp.x) < 0.45 && mp.y > pp.y - 0.1 && mp.y < pp.y + 1.85 &&
+        Math.abs(mp.z - pp.z) < 0.45;
+      const solid =
+        !!BLOCKS[world.get(Math.floor(mp.x), Math.floor(mp.y), Math.floor(mp.z))]?.solid;
+      if (hitPlayer) {
+        ctx.damagePlayer(3 + Math.floor(Math.random() * 2));
+        ctx.flame(mp.x, mp.y, mp.z);
+        this.scene.remove(po.mesh);
+        this.potions.splice(i, 1);
+        continue;
+      }
+      if (solid || po.life <= 0 || mp.y < -20) {
+        this.scene.remove(po.mesh);
+        this.potions.splice(i, 1);
+      }
+    }
   }
 
   dispose() {
     for (const m of this.mobs) this.scene.remove(m.group);
     for (const a of this.arrows) this.scene.remove(a.mesh);
+    for (const p of this.potions) this.scene.remove(p.mesh);
     this.mobs.length = 0;
     this.arrows.length = 0;
+    this.potions.length = 0;
     this.arrowGeo.dispose();
     this.arrowMat.dispose();
+    this.potionGeo.dispose();
+    this.potionMat.dispose();
   }
 }
