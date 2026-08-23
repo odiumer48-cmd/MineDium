@@ -9,6 +9,8 @@ import { MobManager } from "./mobs";
 import { FishManager } from "./fish";
 import { buildChunkMeshes } from "./mesher";
 import { getAtlasCanvas, getCrackCanvas, getTileCanvas, sampleTileColors, ATLAS_COLS, ATLAS_ROWS } from "./textures";
+import { getSkinCanvas } from "./skin";
+import { buildSkinnedPlayer, buildFirstPersonArm } from "./skinmodel";
 import type { Settings } from "./settings";
 import { GameAudio } from "./audio";
 import {
@@ -136,38 +138,9 @@ const DEATH_CAUSES: Record<string, string> = {
 
 export const CAM_MODE_NAMES = ["От первого лица", "От третьего (спереди)", "От третьего (сзади)", "Зум"];
 
-/** «Стив» — используется и для вида от третьего лица, и для удалённых игроков */
-function buildSteveModel(): { group: THREE.Group; legs: THREE.Object3D[]; arms: THREE.Object3D[] } {
-  const g = new THREE.Group();
-  const mk = (w: number, h: number, d: number, color: number) =>
-    new THREE.Mesh(new THREE.BoxGeometry(w, h, d), new THREE.MeshBasicMaterial({ color }));
-  const limbMk = (w: number, h: number, d: number, color: number) => {
-    const geo = new THREE.BoxGeometry(w, h, d);
-    geo.translate(0, -h / 2, 0);
-    return new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color }));
-  };
-  const head = mk(0.48, 0.48, 0.48, 0xd29b68);
-  head.position.set(0, 1.56, 0);
-  const hair = mk(0.49, 0.14, 0.49, 0x4a3322);
-  hair.position.set(0, 1.74, 0);
-  const body = mk(0.48, 0.6, 0.24, 0x2a8f8f);
-  body.position.set(0, 1.02, 0);
-  g.add(head, hair, body);
-  const arms: THREE.Object3D[] = [];
-  const legs: THREE.Object3D[] = [];
-  for (const x of [-0.34, 0.34]) {
-    const a = limbMk(0.2, 0.66, 0.2, 0xd29b68);
-    a.position.set(x, 1.28, 0);
-    g.add(a);
-    arms.push(a);
-  }
-  for (const x of [-0.13, 0.13]) {
-    const l = limbMk(0.22, 0.72, 0.22, 0x4a4a9e);
-    l.position.set(x, 0.72, 0);
-    g.add(l);
-    legs.push(l);
-  }
-  return { group: g, legs, arms };
+/** «Стив» со скином — вид от третьего лица и удалённые игроки */
+function buildSteveModel(tex: THREE.Texture): { group: THREE.Group; legs: THREE.Object3D[]; arms: THREE.Object3D[] } {
+  return buildSkinnedPlayer(tex);
 }
 
 const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
@@ -195,6 +168,7 @@ export class GameEngine {
   private matTrans: THREE.MeshBasicMaterial;
   private waterMat!: THREE.ShaderMaterial;
   private atlasTex: THREE.Texture;
+  private skinTex!: THREE.Texture;
   private audio = new GameAudio();
   // настройки
   private baseFov = 74;
@@ -376,6 +350,13 @@ export class GameEngine {
     this.matSolid = new THREE.MeshBasicMaterial({ map: this.atlasTex, vertexColors: true });
     this.matCutout = new THREE.MeshBasicMaterial({ map: this.atlasTex, vertexColors: true, alphaTest: 0.5 });
     this.matTrans = new THREE.MeshBasicMaterial({ map: this.atlasTex, vertexColors: true, transparent: true, depthWrite: false, side: THREE.DoubleSide });
+
+    // текстура скина игрока
+    this.skinTex = new THREE.CanvasTexture(getSkinCanvas());
+    this.skinTex.magFilter = THREE.NearestFilter;
+    this.skinTex.minFilter = THREE.NearestFilter;
+    this.skinTex.generateMipmaps = false;
+    this.skinTex.colorSpace = THREE.SRGBColorSpace;
 
     // вода: отдельный шейдер — анимированная рябь на поверхности и дрейф текстуры
     this.waterMat = new THREE.ShaderMaterial({
@@ -636,6 +617,12 @@ export class GameEngine {
 
   // ---------- блок в руке ----------
   private buildHand() {
+    // рука со скином — всегда видна, предмет держится в ней
+    const arm = buildFirstPersonArm(this.skinTex);
+    arm.position.set(0.58, -0.72, -0.62);
+    arm.rotation.set(0.28, -0.5, 0.12);
+    this.handGroup.add(arm);
+
     this.handMesh = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.34, 0.34));
     this.handMesh.position.set(0.55, -0.52, -0.85);
     this.handMesh.rotation.set(0.12, -0.55, 0);
@@ -652,46 +639,14 @@ export class GameEngine {
     this.camera.add(this.handGroup);
   }
 
-  /** «Стив» для вида от третьего лица */
+  /** «Стив» со скином для вида от третьего лица */
   private buildPlayerModel() {
-    const g = new THREE.Group();
-    const mk = (w: number, h: number, d: number, color: number) => {
-      const m = new THREE.Mesh(
-        new THREE.BoxGeometry(w, h, d),
-        new THREE.MeshBasicMaterial({ color: new THREE.Color(color).multiplyScalar(0.98) }),
-      );
-      return m;
-    };
-    const limbMk = (w: number, h: number, d: number, color: number) => {
-      const geo = new THREE.BoxGeometry(w, h, d);
-      geo.translate(0, -h / 2, 0);
-      return new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color }));
-    };
-    const head = mk(0.48, 0.48, 0.48, 0xd29b68);
-    head.position.set(0, 1.56, 0);
-    const hair = mk(0.49, 0.14, 0.49, 0x4a3320);
-    hair.position.set(0, 1.74, 0);
-    const body = mk(0.48, 0.6, 0.24, 0x2a8f8f);
-    body.position.set(0, 1.02, 0);
-    g.add(head, hair, body);
-    const arms: THREE.Object3D[] = [];
-    const legs: THREE.Object3D[] = [];
-    for (const x of [-0.34, 0.34]) {
-      const a = limbMk(0.2, 0.66, 0.2, 0xd29b68);
-      a.position.set(x, 1.28, 0);
-      g.add(a);
-      arms.push(a);
-    }
-    for (const x of [-0.13, 0.13]) {
-      const l = limbMk(0.22, 0.72, 0.22, 0x4a4a9e);
-      l.position.set(x, 0.72, 0);
-      g.add(l);
-      legs.push(l);
-    }
+    const built = buildSkinnedPlayer(this.skinTex);
+    const g = built.group;
     g.visible = false;
     this.scene.add(g);
     this.playerModel = g;
-    this.playerParts = { legs, arms };
+    this.playerParts = { legs: built.legs, arms: built.arms };
   }
 
   private currentBlockId(): number | null {
@@ -2602,7 +2557,7 @@ export class GameEngine {
 
   private ensureRemote() {
     if (this.remote) return;
-    const b = buildSteveModel();
+    const b = buildSteveModel(this.skinTex);
     b.group.position.set(0, -999, 0);
     this.scene.add(b.group);
     // тег с именем

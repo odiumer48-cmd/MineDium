@@ -10,9 +10,10 @@ import { getWorld, newWorldId, type RestoreData, type WorldRecord } from "./game
 import { loadSettings, saveSettings, type Settings } from "./game/settings";
 import { NetLobby } from "./components/NetLobby";
 import { SettingsScreen } from "./components/SettingsScreen";
+import { SkinsScreen } from "./components/SkinsScreen";
 import type { NetSession } from "./game/net";
 
-type Screen = "title" | "create" | "worlds" | "net" | "loading" | "game" | "error" | "settings";
+type Screen = "title" | "create" | "worlds" | "net" | "loading" | "game" | "error" | "settings" | "skins";
 
 /** Чтобы ни одна ошибка не оставляла игрока на чёрном экране */
 class ErrorBoundary extends Component<{ children: ReactNode }, { error: string | null }> {
@@ -177,6 +178,7 @@ export default function App() {
           onNet={() => setScreen("net")}
           onHelp={() => setShowHelp(true)}
           onSettings={() => setScreen("settings")}
+          onSkins={() => setScreen("skins")}
         />
       )}
       {screen === "settings" && (
@@ -186,6 +188,7 @@ export default function App() {
           onClose={() => setScreen("title")}
         />
       )}
+      {screen === "skins" && <SkinsScreen onClose={() => setScreen("title")} />}
       {screen === "create" && (
         <WorldCreateScreen
           onBack={() => setScreen("title")}

@@ -165,8 +165,10 @@ export class World {
     let c = this.chunks.get(key);
     if (!c) {
       c = new Uint8Array(16 * SY * 16);
-      this.genChunk(cx, cz, c);
+      // регистрируем ДО генерации: деревья и структуры читают соседние чанки,
+      // а те могут читать обратно — без ранней регистрации была бесконечная рекурсия
       this.chunks.set(key, c);
+      this.genChunk(cx, cz, c);
       // ограничение памяти: выкидываем самый старый чанк (правки сохранятся отдельно)
       if (this.chunks.size > 1600) {
         const first = this.chunks.keys().next().value;

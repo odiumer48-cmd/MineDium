@@ -26,9 +26,10 @@ interface Props {
   onNet: () => void;
   onHelp: () => void;
   onSettings: () => void;
+  onSkins: () => void;
 }
 
-export function TitleScreen({ onPlay, onNet, onHelp, onSettings }: Props) {
+export function TitleScreen({ onPlay, onNet, onHelp, onSettings, onSkins }: Props) {
   const dirt = getTileDataURL(T.dirt);
   const [splash, setSplash] = useState(
     () => SPLASHES[Math.floor(Math.random() * SPLASHES.length)],
@@ -116,6 +117,22 @@ export function TitleScreen({ onPlay, onNet, onHelp, onSettings }: Props) {
       {/* нижний колонтитул */}
       <div className="absolute bottom-2 left-3 text-white/60 text-[14px] md:text-[15px] mc-shadow">
         <span>MineDium 0.8.01a (web)</span>
+      </div>
+
+      {/* скины — справа снизу */}
+      <div className="absolute bottom-3 right-3 fade-up fade-up-2">
+        <button className="mc-btn flex items-center gap-2.5" onClick={onSkins} title="Сменить скин игрока">
+          <svg width="18" height="18" viewBox="0 0 8 8" shapeRendering="crispEdges" aria-hidden>
+            <rect x="1" y="0" width="6" height="2" fill="#4d3a28" />
+            <rect x="1" y="2" width="6" height="4" fill="#c68e63" />
+            <rect x="2" y="3" width="1" height="1" fill="#f4f4f4" />
+            <rect x="3" y="3" width="1" height="1" fill="#4a3fb5" />
+            <rect x="4" y="3" width="1" height="1" fill="#4a3fb5" />
+            <rect x="5" y="3" width="1" height="1" fill="#f4f4f4" />
+            <rect x="3" y="5" width="2" height="1" fill="#8a5a3a" />
+          </svg>
+          Скины
+        </button>
       </div>
     </div>
   );
