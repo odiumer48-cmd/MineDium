@@ -8,7 +8,8 @@ import {
 import { MobManager } from "./mobs";
 import { FishManager } from "./fish";
 import { buildChunkMeshes } from "./mesher";
-import { getAtlasCanvas, getCrackCanvas, getTileCanvas, sampleTileColors } from "./textures";
+import { getAtlasCanvas, getCrackCanvas, getTileCanvas, sampleTileColors, ATLAS_COLS, ATLAS_ROWS } from "./textures";
+import type { Settings } from "./settings";
 import { GameAudio } from "./audio";
 import {
   Inventory, matchRecipe, dropFor, CREATIVE_DEFAULT,
@@ -192,8 +193,13 @@ export class GameEngine {
   private matSolid: THREE.MeshBasicMaterial;
   private matCutout: THREE.MeshBasicMaterial;
   private matTrans: THREE.MeshBasicMaterial;
+  private waterMat!: THREE.ShaderMaterial;
   private atlasTex: THREE.Texture;
   private audio = new GameAudio();
+  // настройки
+  private baseFov = 74;
+  private sensitivity = 1;
+  private viewBobbing = true;
 
   // игрок
   private pos = new THREE.Vector3();
@@ -370,6 +376,50 @@ export class GameEngine {
     this.matSolid = new THREE.MeshBasicMaterial({ map: this.atlasTex, vertexColors: true });
     this.matCutout = new THREE.MeshBasicMaterial({ map: this.atlasTex, vertexColors: true, alphaTest: 0.5 });
     this.matTrans = new THREE.MeshBasicMaterial({ map: this.atlasTex, vertexColors: true, transparent: true, depthWrite: false, side: THREE.DoubleSide });
+
+    // вода: отдельный шейдер — анимированная рябь на поверхности и дрейф текстуры
+    this.waterMat = new THREE.ShaderMaterial({
+      uniforms: {
+        map: { value: this.atlasTex },
+        uTime: { value: 0 },
+        uTint: { value: new THREE.Color(0.42, 0.55, 0.95) },
+        uOpacity: { value: 0.62 },
+        uAtlas: { value: new THREE.Vector2(ATLAS_COLS, ATLAS_ROWS) },
+      },
+      vertexShader: `
+        attribute float aTop;
+        uniform float uTime;
+        varying vec2 vUv;
+        varying vec3 vColor;
+        void main() {
+          vUv = uv;
+          vColor = color;
+          vec3 p = position;
+          p.y += aTop * (sin(position.x * 1.3 + uTime * 1.8) * 0.03 + cos(position.z * 1.1 + uTime * 1.4) * 0.03);
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
+        }
+      `,
+      fragmentShader: `
+        uniform sampler2D map;
+        uniform vec3 uTint;
+        uniform float uOpacity;
+        uniform float uTime;
+        uniform vec2 uAtlas;
+        varying vec2 vUv;
+        varying vec3 vColor;
+        void main() {
+          vec2 grid = vUv * uAtlas;
+          vec2 cell = floor(grid);
+          vec2 f = fract(grid + uTime * vec2(0.3, 0.18));
+          vec2 suv = (cell + f) / uAtlas;
+          vec4 tex = texture2D(map, suv);
+          gl_FragColor = vec4(tex.rgb * vColor * uTint, uOpacity);
+        }
+      `,
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
 
     // мир: бесконечный, чанки догружаются по мере исследования
     this.world = new World(config.type, config.seed);
@@ -722,6 +772,7 @@ export class GameEngine {
     add(geos.solid, this.matSolid, 0);
     add(geos.cutout, this.matCutout, 0);
     add(geos.trans, this.matTrans, 2);
+    add(geos.water, this.waterMat, 3);
     this.chunkMeshes.set(key, meshes);
   }
 
@@ -1090,7 +1141,7 @@ export class GameEngine {
   private onMouseMove = (e: MouseEvent) => {
     if (this.paused || this.dead) return;
     // обзор — просто движением мыши: работает и с захватом курсора, и без него
-    const sens = this.locked ? 0.0023 : 0.003;
+    const sens = (this.locked ? 0.0023 : 0.003) * this.sensitivity;
     this.yaw -= e.movementX * sens;
     this.pitch = Math.max(-1.55, Math.min(1.55, this.pitch - e.movementY * sens));
   };
@@ -1622,6 +1673,20 @@ export class GameEngine {
       this.itemMats.set(id, m);
     }
     return m;
+  }
+
+  /** Применить настройки (живьём) */
+  setSettings(s: Settings) {
+    this.baseFov = Math.max(50, Math.min(110, s.fov));
+    this.sensitivity = Math.max(0.2, Math.min(3, s.sensitivity));
+    this.viewBobbing = s.viewBobbing;
+    const rd = clampRenderDist(s.renderDist);
+    if (rd !== this.renderDist) {
+      this.renderDist = rd;
+      this.lastStreamX = 1e9; // форсировать пересборку очереди чанков
+    }
+    this.audio.setVolumes(s.soundVol, s.musicVol);
+    this.audio.setMusicEnabled(s.music);
   }
 
   /** Выбросить предмет из руки (Q) */
@@ -2295,6 +2360,13 @@ export class GameEngine {
     this.updateMining(dt);
     this.updateFurnaces(dt);
     this.updateRemote(dt);
+
+    // вода: время для ряби + дневной/ночной оттенок
+    this.waterMat.uniforms.uTime.value = this.elapsed;
+    const dl2 = this.daylight;
+    (this.waterMat.uniforms.uTint.value as THREE.Color).setRGB(
+      0.3 + 0.45 * dl2, 0.4 + 0.4 * dl2, 0.6 + 0.35 * dl2,
+    );
     this.updateItems(dt);
     this.updateParticles(dt);
     this.updateSky(dt);
@@ -2338,13 +2410,13 @@ export class GameEngine {
     // камера (режимы + плавный зум)
     this.recoilT = Math.max(0, this.recoilT - dt * 5);
     this.landDip = Math.max(0, this.landDip - dt * 3.2);
-    const targetFov = this.zoomHeld || this.camMode === 3 ? 26 : 74;
+    const targetFov = this.zoomHeld || this.camMode === 3 ? Math.max(18, this.baseFov * 0.35) : this.baseFov;
     if (Math.abs(this.camera.fov - targetFov) > 0.05) {
       this.camera.fov += (targetFov - this.camera.fov) * Math.min(1, 11 * dt);
       this.camera.updateProjectionMatrix();
     }
     this.shakeT = Math.max(0, this.shakeT - dt * 1.8);
-    const bobY = this.onGround ? Math.sin(this.bobPhase * 2) * 0.045 : 0;
+    const bobY = this.viewBobbing && this.onGround ? Math.sin(this.bobPhase * 2) * 0.045 : 0;
     const sh = this.shakeT * this.shakeT;
     const eyeX = this.pos.x + (Math.random() - 0.5) * 0.28 * sh;
     const eyeY = this.pos.y + 1.62 + bobY - this.landDip * 0.1 + (Math.random() - 0.5) * 0.22 * sh;

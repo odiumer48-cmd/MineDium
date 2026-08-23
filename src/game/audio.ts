@@ -14,6 +14,8 @@ export class GameAudio {
 
   // музыкальное состояние
   private musicOn = true;
+  private soundVol = 0.8;
+  private musicVol = 0.55;
   private mStarted = false;
   private mNextT = 0; // время следующей восьмой (ctx.currentTime)
   private mBeat = 0; // счётчик восьмых
@@ -32,7 +34,7 @@ export class GameAudio {
       try {
         this.ctx = new AudioContext();
         this.master = this.ctx.createGain();
-        this.master.gain.value = 0.5;
+        this.master.gain.value = 0.62 * this.soundVol;
         this.master.connect(this.ctx.destination);
         const len = Math.floor(this.ctx.sampleRate * 0.3);
         this.noiseBuf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
@@ -53,7 +55,7 @@ export class GameAudio {
   private buildMusicBus() {
     const ctx = this.ctx!;
     this.musicBus = ctx.createGain();
-    this.musicBus.gain.value = this.musicOn ? 0.5 : 0;
+    this.musicBus.gain.value = this.musicOn ? 0.55 * this.musicVol : 0;
     this.musicBus.connect(this.master!);
     // дилэй для «пространства»
     const delay = ctx.createDelay(1.2);
@@ -70,6 +72,26 @@ export class GameAudio {
     this.delaySend = ctx.createGain();
     this.delaySend.gain.value = 1;
     this.delaySend.connect(delay);
+  }
+
+  /** Громкости из настроек: звуки и музыка (0..1) */
+  setVolumes(sound: number, music: number) {
+    this.soundVol = Math.max(0, Math.min(1, sound));
+    this.musicVol = Math.max(0, Math.min(1, music));
+    if (this.master) this.master.gain.value = 0.62 * this.soundVol;
+    if (this.musicBus && this.ctx) {
+      this.musicBus.gain.setTargetAtTime(
+        this.musicOn ? 0.55 * this.musicVol : 0,
+        this.ctx.currentTime,
+        0.1,
+      );
+    }
+  }
+
+  /** Вкл/выкл музыку из настроек (без инверсии) */
+  setMusicEnabled(on: boolean) {
+    if (this.musicOn === on) return;
+    this.toggleMusic();
   }
 
   toggleMusic(): boolean {

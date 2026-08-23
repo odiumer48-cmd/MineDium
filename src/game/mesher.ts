@@ -70,23 +70,33 @@ const FACES: Face[] = [
   },
 ];
 
-// Классическое плоское затенение граней
-const SHADE = [0.62, 0.62, 0.5, 1.0, 0.8, 0.8];
+// Затенение граней (низ темнее, верх светлее — как в MC)
+const SHADE = [0.6, 0.6, 0.5, 1.0, 0.8, 0.8];
 /** насколько далеко за пределы чанка считаем свет */
 const B = 4;
+/** множители AO по уровням 0..3 (как в современном MC) */
+const AO_MUL = [0.5, 0.68, 0.85, 1.0];
 
 class Builder {
   positions: number[] = [];
   uvs: number[] = [];
   colors: number[] = [];
   indices: number[] = [];
+  /** 1 — вершина поверхности воды (для волн в шейдере) */
+  tops: number[] = [];
+  private withTops = false;
 
-  addFace(x: number, y: number, z: number, face: Face, tile: number, cornerShade: number[]) {
-    this.addFaceH(x, y, z, face, tile, cornerShade, 1);
+  constructor(withTops = false) {
+    this.withTops = withTops;
   }
 
-  /** Грань с частичной высотой (плиты): верхние углы на y+h вместо y+1 */
-  addFaceH(x: number, y: number, z: number, face: Face, tile: number, cornerShade: number[], h: number) {
+  /** Грань с частичной высотой (плиты, вода) и попиксельным светом/AO по углам */
+  addFaceH(
+    x: number, y: number, z: number,
+    face: Face, tile: number,
+    cornerRGB: number[][], aos: number[],
+    h: number, top: boolean,
+  ) {
     const tx = tile % ATLAS_COLS;
     const ty = Math.floor(tile / ATLAS_COLS);
     const ndx = this.positions.length / 3;
@@ -98,10 +108,16 @@ class Builder {
         (tx + c.uv[0]) / ATLAS_COLS,
         (ATLAS_ROWS - 1 - ty + c.uv[1]) / ATLAS_ROWS,
       );
-      const s = cornerShade[ci];
-      this.colors.push(s, s, s);
+      const rgb = cornerRGB[ci];
+      this.colors.push(rgb[0], rgb[1], rgb[2]);
+      if (this.withTops) this.tops.push(top && c.pos[1] === 1 ? 1 : 0);
     }
-    this.indices.push(ndx, ndx + 1, ndx + 2, ndx + 2, ndx + 1, ndx + 3);
+    // MC-приём: переворачиваем диагональ, чтобы AO не давал швов
+    if (aos[0] + aos[3] < aos[1] + aos[2]) {
+      this.indices.push(ndx, ndx + 1, ndx + 3, ndx, ndx + 3, ndx + 2);
+    } else {
+      this.indices.push(ndx, ndx + 1, ndx + 2, ndx + 2, ndx + 1, ndx + 3);
+    }
   }
 
   build(): THREE.BufferGeometry | null {
@@ -110,6 +126,7 @@ class Builder {
     g.setAttribute("position", new THREE.Float32BufferAttribute(this.positions, 3));
     g.setAttribute("uv", new THREE.Float32BufferAttribute(this.uvs, 2));
     g.setAttribute("color", new THREE.Float32BufferAttribute(this.colors, 3));
+    if (this.withTops) g.setAttribute("aTop", new THREE.Float32BufferAttribute(this.tops, 1));
     g.setIndex(this.indices);
     g.computeBoundingSphere();
     return g;
@@ -120,6 +137,7 @@ export interface ChunkMeshes {
   solid: THREE.BufferGeometry | null;
   cutout: THREE.BufferGeometry | null;
   trans: THREE.BufferGeometry | null;
+  water: THREE.BufferGeometry | null;
 }
 
 export function buildChunkMeshes(world: World, cx: number, cz: number): ChunkMeshes {
@@ -131,8 +149,9 @@ export function buildChunkMeshes(world: World, cx: number, cz: number): ChunkMes
   const rd = CHUNK + 2 * B;
   const rh = world.sy;
 
-  // ---------- динамическое освещение: BFS-распространение ----------
-  const light = new Uint8Array(rw * rd * rh);
+  // ---------- раздельный свет: небо и источники ----------
+  const skyL = new Uint8Array(rw * rd * rh);
+  const blkL = new Uint8Array(rw * rd * rh);
   const li = (x: number, y: number, z: number) => ((x - rx0) * rd + (z - rz0)) * rh + y;
   const queue: number[] = [];
   let head = 0;
@@ -143,14 +162,14 @@ export function buildChunkMeshes(world: World, cx: number, cz: number): ChunkMes
       const startY = world.skyAt(x, z);
       for (let y = startY; y < rh; y++) {
         const i = li(x, y, z);
-        if (light[i] < 15) {
-          light[i] = 15;
-          queue.push(x, y, z);
+        if (skyL[i] < 15) {
+          skyL[i] = 15;
+          queue.push(x, y, z, 0);
         }
       }
     }
   }
-  // источники света (светящийся камень)
+  // источники (светящийся камень, печь)
   for (let x = rx0; x < x0 + CHUNK + B; x++) {
     for (let z = rz0; z < z0 + CHUNK + B; z++) {
       for (let y = 0; y < rh; y++) {
@@ -158,23 +177,24 @@ export function buildChunkMeshes(world: World, cx: number, cz: number): ChunkMes
         if (lid === GLOWSTONE || lid === FURNACE) {
           const i = li(x, y, z);
           const lv = lid === GLOWSTONE ? 15 : 12;
-          if (light[i] < lv) {
-            light[i] = lv;
-            queue.push(x, y, z);
+          if (blkL[i] < lv) {
+            blkL[i] = lv;
+            queue.push(x, y, z, 1);
           }
         }
       }
     }
   }
 
-  const trySpread = (x: number, y: number, z: number, nl: number) => {
+  const trySpread = (x: number, y: number, z: number, nl: number, ch: number) => {
     if (y < 0 || y >= rh || x < rx0 || x >= rx0 + rw || z < rz0 || z >= rz0 + rd) return;
     const id = world.get(x, y, z);
     if (id !== AIR && BLOCKS[id]?.opaque) return;
     const i = li(x, y, z);
-    if (nl > light[i]) {
-      light[i] = nl;
-      queue.push(x, y, z);
+    const arr = ch === 0 ? skyL : blkL;
+    if (nl > arr[i]) {
+      arr[i] = nl;
+      queue.push(x, y, z, ch);
     }
   };
 
@@ -182,33 +202,44 @@ export function buildChunkMeshes(world: World, cx: number, cz: number): ChunkMes
     const x = queue[head++];
     const y = queue[head++];
     const z = queue[head++];
-    const L = light[li(x, y, z)];
+    const ch = queue[head++];
+    const arr = ch === 0 ? skyL : blkL;
+    const L = arr[li(x, y, z)];
     if (L <= 1) continue;
     const nl = L - 1;
-    trySpread(x - 1, y, z, nl);
-    trySpread(x + 1, y, z, nl);
-    trySpread(x, y - 1, z, nl);
-    trySpread(x, y + 1, z, nl);
-    trySpread(x, y, z - 1, nl);
-    trySpread(x, y, z + 1, nl);
+    trySpread(x - 1, y, z, nl, ch);
+    trySpread(x + 1, y, z, nl, ch);
+    trySpread(x, y - 1, z, nl, ch);
+    trySpread(x, y + 1, z, nl, ch);
+    trySpread(x, y, z - 1, nl, ch);
+    trySpread(x, y, z + 1, nl, ch);
   }
 
-  const lightAt = (x: number, y: number, z: number): number => {
+  const skyAtCell = (x: number, y: number, z: number): number => {
     if (y >= rh) return 15;
     if (y < 0) return 0;
     if (x < rx0 || x >= rx0 + rw || z < rz0 || z >= rz0 + rd) {
-      return y >= world.skyAt(x, z) ? 15 : 2;
+      return y >= world.skyAt(x, z) ? 15 : 1;
     }
-    return light[li(x, y, z)];
+    return skyL[li(x, y, z)];
+  };
+  const blkAtCell = (x: number, y: number, z: number): number => {
+    if (y < 0 || y >= rh) return 0;
+    if (x < rx0 || x >= rx0 + rw || z < rz0 || z >= rz0 + rd) return 0;
+    return blkL[li(x, y, z)];
   };
 
-  // ---------- ambient occlusion по углам грани ----------
-  const aoAt = (x: number, y: number, z: number, face: Face, corner: Corner): number => {
+  const opaque = (x: number, y: number, z: number) => !!BLOCKS[world.get(x, y, z)]?.opaque;
+
+  /** Попиксельный свет + AO: интерполяция 4 соседних ячеек угла (smooth lighting как в MC) */
+  const vertexLight = (
+    x: number, y: number, z: number, face: Face, corner: Corner,
+  ): { rgb: number[]; ao: number } => {
     const nx = x + face.dir[0];
     const ny = y + face.dir[1];
     const nz = z + face.dir[2];
-    let a1 = -1;
-    let a2 = -1;
+    // касательные оси грани
+    let a1 = -1, a2 = -1;
     for (let a = 0; a < 3; a++) {
       if (face.dir[a] === 0) {
         if (a1 < 0) a1 = a;
@@ -224,19 +255,42 @@ export function buildChunkMeshes(world: World, cx: number, cz: number): ChunkMes
     o2[a2] = s2;
     oc[a1] = s1;
     oc[a2] = s2;
-    const solid = (o: [number, number, number]) =>
-      BLOCKS[world.get(nx + o[0], ny + o[1], nz + o[2])]?.opaque ? 1 : 0;
-    const sA = solid(o1);
-    const sB = solid(o2);
-    const sC = solid(oc);
-    if (sA && sB) return 0.58;
-    return 1 - 0.13 * (sA + sB + sC);
+
+    // AO (по правилам MC: если обе стороны твёрдые — угол тёмный)
+    const sA = opaque(nx + o1[0], ny + o1[1], nz + o1[2]) ? 1 : 0;
+    const sB = opaque(nx + o2[0], ny + o2[1], nz + o2[2]) ? 1 : 0;
+    const sC = opaque(nx + oc[0], ny + oc[1], nz + oc[2]) ? 1 : 0;
+    const aoLevel = sA && sB ? 0 : 3 - (sA + sB + sC);
+    const aoMul = AO_MUL[aoLevel];
+
+    // свет: среднее по 4 ячейкам вокруг угла (сама ячейка + два боковых смещения + диагональ)
+    let skySum = 0, blkSum = 0, n = 0;
+    const offs: [number, number, number][] = [
+      [0, 0, 0], o1, o2, oc,
+    ];
+    for (const o of offs) {
+      const cx2 = nx + o[0], cy2 = ny + o[1], cz2 = nz + o[2];
+      skySum += skyAtCell(cx2, cy2, cz2);
+      blkSum += blkAtCell(cx2, cy2, cz2);
+      n++;
+    }
+    const skyC = skySum / (15 * n);
+    const blkC = blkSum / (15 * n);
+
+    // итог: ярче из двух; свет ламп — тёплый, небесный — чуть холодный
+    const L = Math.max(skyC, blkC);
+    const warm = (skyC + blkC) > 0 ? blkC / (skyC + blkC) : 0;
+    const r = (0.05 + 0.95 * L) * (1.0 + 0.05 * warm);
+    const g = (0.05 + 0.95 * L) * (1.0 - 0.15 * warm);
+    const b = (0.05 + 0.95 * L) * (1.0 - 0.37 * warm + 0.04 * (1 - warm));
+    return { rgb: [r * aoMul, g * aoMul, b * aoMul], ao: aoLevel };
   };
 
   // ---------- обход блоков ----------
   const solid = new Builder();
   const cutout = new Builder();
   const trans = new Builder();
+  const water = new Builder(true);
 
   for (let lx = 0; lx < CHUNK; lx++) {
     for (let lz = 0; lz < CHUNK; lz++) {
@@ -268,25 +322,33 @@ export function buildChunkMeshes(world: World, cx: number, cz: number): ChunkMes
           if (!visible) continue;
 
           const tile = face.dir[1] === 1 ? def.tiles[0] : face.dir[1] === -1 ? def.tiles[1] : def.tiles[2];
-          const L = def.id === GLOWSTONE ? 15 : def.id === FURNACE ? 12 : lightAt(nx, ny, nz);
-          const lightMul = 0.07 + 0.93 * (L / 15);
-          const base = SHADE[f] * lightMul * (def.transparent ? 0.94 : 1);
-          const cornerShade = [0, 0, 0, 0];
+          const cornerRGB: number[][] = [];
+          const aos: number[] = [];
           for (let ci = 0; ci < 4; ci++) {
-            cornerShade[ci] = base * (def.transparent ? 1 : aoAt(x, y, z, face, face.corners[ci]));
+            const vl = vertexLight(x, y, z, face, face.corners[ci]);
+            const mul = SHADE[f] * (def.transparent ? 0.94 : 1);
+            cornerRGB.push([vl.rgb[0] * mul, vl.rgb[1] * mul, vl.rgb[2] * mul]);
+            aos.push(vl.ao);
           }
-          const builder = def.transparent ? trans : def.cutout ? cutout : solid;
+
           let bh = def.height ?? 1;
           if (id === WATER) {
             const lv = world.waterLevel(x, y, z);
-            // 8 = водопад (полная высота), 0 = исток 14/16, 1..7 = поток ступенями
             bh = lv === 8 ? 1 : lv === 0 ? 0.875 : (8 - lv) / 8;
+            water.addFaceH(x, y, z, face, tile, cornerRGB, aos, bh, true);
+            continue;
           }
-          builder.addFaceH(x, y, z, face, tile, cornerShade, bh);
+          const builder = def.transparent ? trans : def.cutout ? cutout : solid;
+          builder.addFaceH(x, y, z, face, tile, cornerRGB, aos, bh, false);
         }
       }
     }
   }
 
-  return { solid: solid.build(), cutout: cutout.build(), trans: trans.build() };
+  return {
+    solid: solid.build(),
+    cutout: cutout.build(),
+    trans: trans.build(),
+    water: water.build(),
+  };
 }

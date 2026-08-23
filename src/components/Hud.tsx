@@ -7,6 +7,7 @@ interface Props {
   hotbar: HotbarCell[];
   selected: number;
   toast: { name: string; key: number } | null;
+  showFps?: boolean;
 }
 
 function Heart({ kind }: { kind: "full" | "half" | "empty" }) {
@@ -52,7 +53,7 @@ function BubbleIcon({ on }: { on: boolean }) {
   );
 }
 
-export function Hud({ hud, hotbar, selected, toast }: Props) {
+export function Hud({ hud, hotbar, selected, toast, showFps = true }: Props) {
   const iconRefs = useRef<(HTMLImageElement | null)[]>([]);
 
   useEffect(() => {
@@ -106,9 +107,13 @@ export function Hud({ hud, hotbar, selected, toast }: Props) {
 
       {/* отладочная строка */}
       <div className="absolute top-2 left-3 font-body text-[14px] md:text-[15px] text-white/90 mc-shadow leading-snug">
-        MineDium 0.0.23a (web)
-        <br />
-        FPS: {hud.fps} · XYZ: {hud.x} / {hud.y} / {hud.z}
+        MineDium 0.8.01a (web)
+        {showFps && (
+          <>
+            <br />
+            FPS: {hud.fps} · XYZ: {hud.x} / {hud.y} / {hud.z}
+          </>
+        )}
         <br />
         <span className="inline-flex items-center gap-1.5">
           {day ? (

@@ -7,6 +7,7 @@ import { WorldsScreen } from "./components/WorldsScreen";
 import { WORLD_TYPES, type WorldConfig } from "./game/blocks";
 import { T, getTileDataURL } from "./game/textures";
 import { getWorld, newWorldId, type RestoreData, type WorldRecord } from "./game/save";
+import { loadSettings, saveSettings, type Settings } from "./game/settings";
 import { NetLobby } from "./components/NetLobby";
 import type { NetSession } from "./game/net";
 
@@ -63,6 +64,7 @@ export default function App() {
   const [decoding, setDecoding] = useState(false);
   const [netSession, setNetSession] = useState<NetSession | null>(null);
   const [netName, setNetName] = useState("Игрок");
+  const [settings, setSettings] = useState<Settings>(() => loadSettings());
 
   const handleGameError = useCallback((message: string) => {
     setGameError(message);
@@ -177,6 +179,8 @@ export default function App() {
           restore={restore ?? undefined}
           net={netSession}
           netName={netName}
+          settings={settings}
+          onSettingsChange={setSettings}
           onError={handleGameError}
           onExit={() => {
             netSession?.close();

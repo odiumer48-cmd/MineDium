@@ -24,9 +24,10 @@ interface Props {
   onPlay: () => void;
   onNet: () => void;
   onHelp: () => void;
+  onSettings: () => void;
 }
 
-export function TitleScreen({ onPlay, onNet, onHelp }: Props) {
+export function TitleScreen({ onPlay, onNet, onHelp, onSettings }: Props) {
   const bg = useMemo(() => getTileDataURL(T.dirt), []);
   const [splash, setSplash] = useState(
     () => SPLASHES[Math.floor(Math.random() * SPLASHES.length)],
@@ -101,6 +102,9 @@ export function TitleScreen({ onPlay, onNet, onHelp }: Props) {
           </button>
           <button className="mc-btn" onClick={onHelp}>
             Управление
+          </button>
+          <button className="mc-btn" onClick={onSettings}>
+            Настройки
           </button>
         </div>
       </div>

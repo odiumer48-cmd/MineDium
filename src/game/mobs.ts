@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import type { World } from "./world";
 import {
-  BLOCKS, GRASS, DIRT, SAND, SNOW, WATER, AIR, GLOWSTONE,
+  BLOCKS, GRASS, DIRT, SAND, SNOW, SWAMP_GRASS, WATER, AIR, GLOWSTONE,
   PLANKS, FENCE, COBBLE, BOOKSHELF, CRAFTING_TABLE, FURNACE,
 } from "./blocks";
 import { APPLE, PORK, BEEF, CHICKEN, FEATHER, ENDER_PEARL } from "./inventory";

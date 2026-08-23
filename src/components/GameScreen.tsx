@@ -8,6 +8,8 @@ import { BLOCKS, WORLD_TYPES, type WorldConfig } from "../game/blocks";
 import { CREATIVE_DEFAULT, TOOL_DUR, isTool, parseTool } from "../game/inventory";
 import { saveWorld, type RestoreData } from "../game/save";
 import type { NetSession } from "../game/net";
+import type { Settings } from "../game/settings";
+import { SettingsScreen } from "./SettingsScreen";
 
 export interface WorldMeta {
   id: string;
@@ -21,6 +23,8 @@ interface Props {
   restore?: RestoreData;
   net?: NetSession | null;
   netName?: string;
+  settings: Settings;
+  onSettingsChange: (s: Settings) => void;
   onError: (message: string) => void;
   onExit: () => void;
 }
@@ -33,9 +37,12 @@ const EMPTY_HUD: HudData = {
   armorPoints: 0, hunger: 20, camMode: 0,
 };
 
-export function GameScreen({ config, meta, restore, net, netName, onError, onExit }: Props) {
+export function GameScreen({ config, meta, restore, net, netName, settings, onSettingsChange, onError, onExit }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const engineRef = useRef<GameEngine | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
   const [hud, setHud] = useState<HudData>(EMPTY_HUD);
   const [snap, setSnap] = useState<InvSnapshot | null>(null);
   const [selected, setSelected] = useState(restore?.player.slot ?? 0);
@@ -207,6 +214,11 @@ export function GameScreen({ config, meta, restore, net, netName, onError, onExi
     return () => clearTimeout(t);
   }, [chatMsgs]);
 
+  // применить настройки к движку (при старте и при каждом изменении)
+  useEffect(() => {
+    engineRef.current?.setSettings(settings);
+  }, [settings]);
+
   // автосохранение каждые 25 секунд + при паузе/инвентаре
   useEffect(() => {
     const t = setInterval(() => doSave(true), 25000);
@@ -259,7 +271,7 @@ export function GameScreen({ config, meta, restore, net, netName, onError, onExi
     <div className="fixed inset-0 bg-black">
       <canvas ref={canvasRef} className="fixed inset-0 w-full h-full block cursor-crosshair" />
       {!paused && !deathCause && !inv && (
-        <Hud hud={hud} hotbar={hotbar} selected={selIdx} toast={toast} />
+        <Hud hud={hud} hotbar={hotbar} selected={selIdx} toast={toast} showFps={settings.showFps} />
       )}
 
       {/* сетевой чат */}
@@ -383,11 +395,20 @@ export function GameScreen({ config, meta, restore, net, netName, onError, onExi
           worldLabel={worldLabel}
           onResume={resume}
           onHelp={() => setHelpOpen(true)}
+          onSettings={() => setSettingsOpen(true)}
           onTitle={exitSave}
         />
       )}
 
       {helpOpen && <HelpOverlay onClose={() => setHelpOpen(false)} />}
+
+      {settingsOpen && (
+        <SettingsScreen
+          settings={settings}
+          onChange={onSettingsChange}
+          onClose={() => setSettingsOpen(false)}
+        />
+      )}
     </div>
   );
 }

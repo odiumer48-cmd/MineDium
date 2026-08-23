@@ -2,10 +2,11 @@ interface Props {
   worldLabel: string;
   onResume: () => void;
   onHelp: () => void;
+  onSettings: () => void;
   onTitle: () => void;
 }
 
-export function PauseMenu({ worldLabel, onResume, onHelp, onTitle }: Props) {
+export function PauseMenu({ worldLabel, onResume, onHelp, onSettings, onTitle }: Props) {
   return (
     <div className="fixed inset-0 z-40 bg-black/65 backdrop-blur-[2px] flex flex-col items-center justify-center p-4">
       <div className="text-center fade-up">
@@ -24,6 +25,9 @@ export function PauseMenu({ worldLabel, onResume, onHelp, onTitle }: Props) {
         </button>
         <button className="mc-btn" onClick={onHelp}>
           Управление
+        </button>
+        <button className="mc-btn" onClick={onSettings}>
+          Настройки
         </button>
         <button className="mc-btn" onClick={onTitle}>
           Выйти в главное меню
