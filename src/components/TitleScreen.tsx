@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
-import { T, getTileDataURL } from "../game/textures";
+import { useEffect, useState } from "react";
+import { TitleBackground } from "./TitleBackground";
 
 const SPLASHES = [
   "Бесконечные миры!",
@@ -28,7 +28,6 @@ interface Props {
 }
 
 export function TitleScreen({ onPlay, onNet, onHelp, onSettings }: Props) {
-  const bg = useMemo(() => getTileDataURL(T.dirt), []);
   const [splash, setSplash] = useState(
     () => SPLASHES[Math.floor(Math.random() * SPLASHES.length)],
   );
@@ -47,20 +46,14 @@ export function TitleScreen({ onPlay, onNet, onHelp, onSettings }: Props) {
 
   return (
     <div className="fixed inset-0 overflow-hidden font-body">
-      {/* фон из земли, медленно плывущий */}
-      <div
-        className="title-bg pixelated absolute -inset-20"
-        style={{
-          backgroundImage: `url(${bg})`,
-          backgroundSize: "64px 64px",
-          filter: "brightness(0.42) saturate(0.85)",
-        }}
-      />
+      {/* живой мир на фоне, как в оригинале */}
+      <TitleBackground />
+      {/* лёгкое затемнение для читаемости меню */}
       <div
         className="absolute inset-0"
         style={{
           background:
-            "radial-gradient(ellipse at 50% 30%, rgba(0,0,0,0) 0%, rgba(0,0,0,0.55) 100%), linear-gradient(180deg, rgba(0,0,0,0.35), rgba(0,0,0,0.15) 40%, rgba(0,0,0,0.5))",
+            "radial-gradient(ellipse at 50% 26%, rgba(0,0,0,0) 0%, rgba(0,0,0,0.42) 100%), linear-gradient(180deg, rgba(0,0,0,0.3), rgba(0,0,0,0.06) 38%, rgba(0,0,0,0.44))",
         }}
       />
 
@@ -111,7 +104,7 @@ export function TitleScreen({ onPlay, onNet, onHelp, onSettings }: Props) {
 
       {/* нижний колонтитул */}
       <div className="absolute bottom-2 left-3 text-white/60 text-[14px] md:text-[15px] mc-shadow">
-        <span>MineDium 0.0.23a (web)</span>
+        <span>MineDium 0.8.01a (web)</span>
       </div>
     </div>
   );

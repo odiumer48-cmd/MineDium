@@ -9,9 +9,10 @@ import { T, getTileDataURL } from "./game/textures";
 import { getWorld, newWorldId, type RestoreData, type WorldRecord } from "./game/save";
 import { loadSettings, saveSettings, type Settings } from "./game/settings";
 import { NetLobby } from "./components/NetLobby";
+import { SettingsScreen } from "./components/SettingsScreen";
 import type { NetSession } from "./game/net";
 
-type Screen = "title" | "create" | "worlds" | "net" | "loading" | "game" | "error";
+type Screen = "title" | "create" | "worlds" | "net" | "loading" | "game" | "error" | "settings";
 
 interface Pending {
   meta: WorldMeta;
@@ -148,6 +149,14 @@ export default function App() {
           onPlay={() => setScreen("worlds")}
           onNet={() => setScreen("net")}
           onHelp={() => setShowHelp(true)}
+          onSettings={() => setScreen("settings")}
+        />
+      )}
+      {screen === "settings" && (
+        <SettingsScreen
+          settings={settings}
+          onChange={setSettings}
+          onClose={() => setScreen("title")}
         />
       )}
       {screen === "create" && (
