@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { TitleBackground } from "./TitleBackground";
+import { T, getTileDataURL } from "../game/textures";
 
 const SPLASHES = [
   "Бесконечные миры!",
@@ -28,6 +29,7 @@ interface Props {
 }
 
 export function TitleScreen({ onPlay, onNet, onHelp, onSettings }: Props) {
+  const dirt = getTileDataURL(T.dirt);
   const [splash, setSplash] = useState(
     () => SPLASHES[Math.floor(Math.random() * SPLASHES.length)],
   );
@@ -46,6 +48,15 @@ export function TitleScreen({ onPlay, onNet, onHelp, onSettings }: Props) {
 
   return (
     <div className="fixed inset-0 overflow-hidden font-body">
+      {/* страховой фон из земли — всегда под живым миром */}
+      <div
+        className="title-bg pixelated fixed inset-0"
+        style={{
+          backgroundImage: `url(${dirt})`,
+          backgroundSize: "64px 64px",
+          filter: "brightness(0.42) saturate(0.85)",
+        }}
+      />
       {/* живой мир на фоне, как в оригинале */}
       <TitleBackground />
       {/* лёгкое затемнение для читаемости меню */}

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { Component, useCallback, useEffect, useState, type ReactNode } from "react";
 import { TitleScreen } from "./components/TitleScreen";
 import { HelpOverlay } from "./components/HelpOverlay";
 import { GameScreen, type WorldMeta } from "./components/GameScreen";
@@ -13,6 +13,32 @@ import { SettingsScreen } from "./components/SettingsScreen";
 import type { NetSession } from "./game/net";
 
 type Screen = "title" | "create" | "worlds" | "net" | "loading" | "game" | "error" | "settings";
+
+/** Чтобы ни одна ошибка не оставляла игрока на чёрном экране */
+class ErrorBoundary extends Component<{ children: ReactNode }, { error: string | null }> {
+  state = { error: null as string | null };
+  static getDerivedStateFromError(e: unknown) {
+    return { error: e instanceof Error ? e.message : String(e) };
+  }
+  render() {
+    if (this.state.error) {
+      return (
+        <div className="fixed inset-0 flex items-center justify-center bg-black/90 p-4">
+          <div className="mc-panel p-8 max-w-[560px] text-center">
+            <div className="font-display text-red-400 text-[13px] mb-5 mc-shadow">ЧТО-ТО СЛОМАЛОСЬ</div>
+            <p className="font-body text-white/80 text-[14px] mb-7 leading-relaxed break-words">
+              {this.state.error}
+            </p>
+            <button className="mc-btn" onClick={() => window.location.reload()}>
+              Перезапустить игру
+            </button>
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
 
 interface Pending {
   meta: WorldMeta;
@@ -143,6 +169,7 @@ export default function App() {
   }, [screen, decoding]);
 
   return (
+    <ErrorBoundary>
     <div className="fixed inset-0 bg-black">
       {screen === "title" && (
         <TitleScreen
@@ -213,5 +240,6 @@ export default function App() {
       )}
       {showHelp && screen === "title" && <HelpOverlay onClose={() => setShowHelp(false)} />}
     </div>
+    </ErrorBoundary>
   );
 }

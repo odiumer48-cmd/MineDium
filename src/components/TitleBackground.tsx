@@ -1,8 +1,8 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
 import { World } from "../game/world";
 import { buildChunkMeshes } from "../game/mesher";
-import { getAtlasCanvas } from "../game/textures";
+import { getAtlasCanvas, getTileDataURL, T } from "../game/textures";
 
 /**
  * Живой мир на фоне главного меню — медленно вращающаяся панорама,
@@ -10,8 +10,11 @@ import { getAtlasCanvas } from "../game/textures";
  */
 export function TitleBackground() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const [failed, setFailed] = useState(false);
+  const dirt = useMemo(() => getTileDataURL(T.dirt), []);
 
   useEffect(() => {
+    if (failed) return;
     const canvas = canvasRef.current;
     if (!canvas) return;
 
@@ -19,7 +22,8 @@ export function TitleBackground() {
     try {
       renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
     } catch {
-      return; // без WebGL показываем просто градиент из родителя
+      setFailed(true);
+      return;
     }
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
     renderer.setSize(window.innerWidth, window.innerHeight);
@@ -43,24 +47,30 @@ export function TitleBackground() {
       map: atlas, vertexColors: true, transparent: true, depthWrite: false, side: THREE.DoubleSide,
     });
 
-    // генерируем участок мира
-    const world = new World("classic", 20090517);
+    // генерируем участок мира (если что-то пойдёт не так — откатываемся на тайловый фон)
     const meshes: THREE.Mesh[] = [];
     const R = 3; // радиус в чанках
-    const addGeo = (g: THREE.BufferGeometry | null, m: THREE.Material) => {
-      if (!g) return;
-      const mesh = new THREE.Mesh(g, m);
-      scene.add(mesh);
-      meshes.push(mesh);
-    };
-    for (let cx = -R; cx <= R; cx++) {
-      for (let cz = -R; cz <= R; cz++) {
-        const geos = buildChunkMeshes(world, cx, cz);
-        addGeo(geos.solid, matSolid);
-        addGeo(geos.cutout, matCutout);
-        addGeo(geos.trans, matTrans);
-        addGeo(geos.water, matTrans);
+    try {
+      const world = new World("classic", 20090517);
+      const addGeo = (g: THREE.BufferGeometry | null, m: THREE.Material) => {
+        if (!g) return;
+        const mesh = new THREE.Mesh(g, m);
+        scene.add(mesh);
+        meshes.push(mesh);
+      };
+      for (let cx = -R; cx <= R; cx++) {
+        for (let cz = -R; cz <= R; cz++) {
+          const geos = buildChunkMeshes(world, cx, cz);
+          addGeo(geos.solid, matSolid);
+          addGeo(geos.cutout, matCutout);
+          addGeo(geos.trans, matTrans);
+          addGeo(geos.water, matTrans);
+        }
       }
+    } catch {
+      renderer.dispose();
+      setFailed(true);
+      return;
     }
 
     // солнце
@@ -147,5 +157,18 @@ export function TitleBackground() {
     };
   }, []);
 
+  if (failed) {
+    // запасной фон — плывущая земля, как в классике
+    return (
+      <div
+        className="title-bg pixelated fixed inset-0"
+        style={{
+          backgroundImage: `url(${dirt})`,
+          backgroundSize: "64px 64px",
+          filter: "brightness(0.42) saturate(0.85)",
+        }}
+      />
+    );
+  }
   return <canvas ref={canvasRef} className="fixed inset-0 w-full h-full" />;
 }

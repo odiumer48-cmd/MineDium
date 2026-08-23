@@ -419,6 +419,7 @@ export class GameEngine {
       transparent: true,
       depthWrite: false,
       side: THREE.DoubleSide,
+      vertexColors: true,
     });
 
     // мир: бесконечный, чанки догружаются по мере исследования
