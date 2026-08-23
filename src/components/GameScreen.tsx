@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { GameEngine, type HudData, type HotbarCell, type InvSnapshot } from "../game/engine";
+import { GameEngine, type HudData, type HotbarCell, type InvSnapshot, type ChatEntryData } from "../game/engine";
+import { ChatOverlay, type ChatEntry } from "./ChatOverlay";
 import { Hud } from "./Hud";
 import { PauseMenu } from "./PauseMenu";
 import { HelpOverlay } from "./HelpOverlay";
@@ -55,15 +56,23 @@ export function GameScreen({ config, meta, restore, net, netName, settings, onSe
   const [inv, setInv] = useState<InvKind>(null);
   const invRef = useRef<InvKind>(null);
   invRef.current = inv;
-  // сетевой чат
+  // чат: история + индикатор печати
   const [chatOpen, setChatOpen] = useState(false);
   const chatOpenRef = useRef(false);
   chatOpenRef.current = chatOpen;
-  const [chatText, setChatText] = useState("");
-  const [chatMsgs, setChatMsgs] = useState<{ who: string; text: string; key: number }[]>([]);
+  const [chatEntries, setChatEntries] = useState<ChatEntry[]>([]);
+  const [typingPeer, setTypingPeer] = useState("");
   const [peerName, setPeerName] = useState("");
+  const chatIdRef = useRef(0);
+  const typingTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const netRef = useRef<NetSession | null>(null);
   netRef.current = net ?? null;
+
+  const pushChat = useCallback((e: ChatEntryData) => {
+    setChatEntries((prev) =>
+      [...prev, { ...e, id: ++chatIdRef.current, time: new Date() }].slice(-80),
+    );
+  }, []);
   const deadRef = useRef(false);
   deadRef.current = !!deathCause;
   const toastRef = useRef<typeof setToast>(() => {});
@@ -129,16 +138,20 @@ export function GameScreen({ config, meta, restore, net, netName, settings, onSe
             setInv("furnace");
           },
           onToast: (s) => setToast({ name: s, key: Date.now() }),
-          onChat: (who, text) => {
-            setChatMsgs((m) => [...m.slice(-6), { who, text, key: Date.now() + Math.random() }]);
+          onChat: (e) => pushChat(e),
+          onTyping: (p) => {
+            setTypingPeer(p);
+            if (typingTimer.current) clearTimeout(typingTimer.current);
+            typingTimer.current = setTimeout(() => setTypingPeer(""), 2600);
           },
           onNetOpen: (p) => {
             setPeerName(p);
-            setToast({ name: `${p} присоединился к миру`, key: Date.now() });
+            pushChat({ kind: "system", who: "", text: `${p} присоединился к миру` });
           },
           onNetClose: () => {
             setPeerName("");
-            setToast({ name: "Соединение с игроком разорвано", key: Date.now() });
+            setTypingPeer("");
+            pushChat({ kind: "system", who: "", text: "Соединение с игроком разорвано" });
           },
         },
         config,
@@ -167,13 +180,13 @@ export function GameScreen({ config, meta, restore, net, netName, settings, onSe
           engineRef.current?.setTyping(false);
         } else setPaused(true);
       }
-      // чат: Enter или "/" (как в оригинале)
+      // чат: Enter или "/" (как в оригинале). Работает и в одиночной игре — для команд.
       if (
         (e.code === "Enter" || e.code === "Slash") &&
         !e.repeat &&
-        netRef.current &&
         !invRef.current &&
-        !chatOpenRef.current
+        !chatOpenRef.current &&
+        !deadRef.current
       ) {
         if (e.code === "Slash") e.preventDefault(); // Firefox: быстрый поиск
         setChatOpen(true);
@@ -206,13 +219,6 @@ export function GameScreen({ config, meta, restore, net, netName, settings, onSe
       engineRef.current = null;
     };
   }, [config, restore, onError, doSave, net, netName]);
-
-  // сообщения чата гаснут через 9 секунд
-  useEffect(() => {
-    if (chatMsgs.length === 0) return;
-    const t = setTimeout(() => setChatMsgs((m) => m.slice(1)), 9000);
-    return () => clearTimeout(t);
-  }, [chatMsgs]);
 
   // применить настройки к движку (при старте и при каждом изменении)
   useEffect(() => {
@@ -274,49 +280,28 @@ export function GameScreen({ config, meta, restore, net, netName, settings, onSe
         <Hud hud={hud} hotbar={hotbar} selected={selIdx} toast={toast} showFps={settings.showFps} />
       )}
 
-      {/* сетевой чат */}
-      {net && (
-        <>
-          <div className="fixed left-3 bottom-[118px] z-20 flex flex-col-reverse gap-1 pointer-events-none max-w-[48vw]">
-            {[...chatMsgs].reverse().map((m) => (
-              <div key={m.key} className="chat-msg font-body text-[14px] text-white bg-black/60 border-l-2 border-amber-300/70 px-2 py-[3px]">
-                <span className="text-amber-300">{m.who}:</span> {m.text}
-              </div>
-            ))}
-          </div>
-          {chatOpen && !deathCause ? (
-            <div className="fixed left-3 bottom-[80px] z-40 w-[430px] max-w-[82vw]">
-              <input
-                autoFocus
-                className="mc-input w-full font-body text-[14px]"
-                placeholder="Сообщение… (Enter — отправить, Esc — закрыть)"
-                value={chatText}
-                maxLength={120}
-                onChange={(e) => setChatText(e.target.value)}
-                onKeyDown={(e) => {
-                  e.stopPropagation();
-                  if (e.key === "Enter") {
-                    engineRef.current?.chat(chatText);
-                    setChatText("");
-                    setChatOpen(false);
-                    engineRef.current?.setTyping(false);
-                    canvasRef.current?.focus();
-                  } else if (e.key === "Escape") {
-                    setChatText("");
-                    setChatOpen(false);
-                    engineRef.current?.setTyping(false);
-                  }
-                }}
-              />
-            </div>
-          ) : (
-            !inv && !paused && !deathCause && peerName && (
-              <div className="fixed right-3 bottom-[80px] z-20 font-body text-[13px] text-white/65 mc-shadow pointer-events-none">
-                / или Enter — чат с {peerName}
-              </div>
-            )
-          )}
-        </>
+      {/* чат: работает и в одиночной игре (команды), и по сети */}
+      {!deathCause && (
+        <ChatOverlay
+          entries={chatEntries}
+          open={chatOpen}
+          peerName={peerName}
+          typingPeer={typingPeer}
+          onSend={(t) => {
+            engineRef.current?.chat(t);
+            engineRef.current?.setTyping(false);
+          }}
+          onTypingKey={() => engineRef.current?.sendTyping()}
+          onOpenChange={(o) => {
+            setChatOpen(o);
+            engineRef.current?.setTyping(o);
+          }}
+        />
+      )}
+      {!chatOpen && !inv && !paused && !deathCause && net && peerName && (
+        <div className="fixed right-3 bottom-[80px] z-20 font-body text-[13px] text-white/65 mc-shadow pointer-events-none">
+          / или Enter — чат с {peerName}
+        </div>
       )}
 
       {/* подсказка, пока мышь не захвачена */}

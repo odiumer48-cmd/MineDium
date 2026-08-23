@@ -20,6 +20,8 @@ export type NetMsg =
   | { t: "pos"; x: number; y: number; z: number; yaw: number; pitch: number }
   | { t: "blk"; x: number; y: number; z: number; id: number }
   | { t: "msg"; text: string }
+  | { t: "typing" }
+  | { t: "cmd"; c: string; a?: string }
   | { t: "bye" };
 
 const RTC_CFG: RTCConfiguration = {

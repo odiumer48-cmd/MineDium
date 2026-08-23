@@ -319,6 +319,11 @@ export class GameAudio {
     this.blip(900, 300, 0.07, 0.05, "triangle");
   }
 
+  /** Входящее сообщение чата */
+  chatMsg() {
+    this.blip(1180, 1560, 0.055, 0.06, "square");
+  }
+
   /** Бросок предмета */
   throwItem() {
     this.noiseBurst(1600, 2.5, 0.08, 0.08);

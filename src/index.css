@@ -375,6 +375,32 @@ body,
 .chat-msg {
   animation: chatIn 0.18s ease-out both;
 }
+
+.chat-line {
+  word-break: break-word;
+}
+
+/* троеточие «печатает…» */
+@keyframes typingBlink {
+  0%, 80%, 100% { opacity: 0.25; }
+  40% { opacity: 1; }
+}
+.typing-dots::after {
+  content: "…";
+  animation: typingBlink 1.2s infinite;
+}
+
+/* скроллбар чата */
+.scroll-smooth {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.35) transparent;
+}
+.scroll-smooth::-webkit-scrollbar {
+  width: 6px;
+}
+.scroll-smooth::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.35);
+}
 .mc-shadow-light {
   text-shadow: 1px 1px 0 rgba(255, 255, 255, 0.55);
 }

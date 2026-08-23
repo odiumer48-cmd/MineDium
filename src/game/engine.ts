@@ -99,9 +99,18 @@ export interface EngineCallbacks {
   /** игрок ткнул ПКМ по печи */
   onFurnace: () => void;
   /** сетевая игра */
-  onChat?: (who: string, text: string) => void;
+  onChat?: (e: ChatEntryData) => void;
+  /** собеседник печатает */
+  onTyping?: (peerName: string) => void;
   onNetOpen?: (peerName: string) => void;
   onNetClose?: () => void;
+}
+
+export type ChatKind = "me" | "peer" | "system" | "alert";
+export interface ChatEntryData {
+  kind: ChatKind;
+  who: string;
+  text: string;
 }
 
 interface Particle {
@@ -235,6 +244,9 @@ export class GameEngine {
   private netT = 0;
   private remoteApply = false;
   private peerName = "Гость";
+  private lastTypingSent = -10;
+  /** смещение игровых суток (команда /time) */
+  private timeOffset = 0;
   private remote: {
     model: THREE.Group;
     legs: THREE.Object3D[];
@@ -1907,6 +1919,8 @@ export class GameEngine {
       this.dead = true;
       this.audio.death();
       this.cb.onDeath(DEATH_CAUSES[cause]);
+      this.cb.onChat?.({ kind: "alert", who: "", text: DEATH_CAUSES[cause] });
+      this.net?.send({ t: "msg", text: `* ${this.netName} ${DEATH_CAUSES[cause].toLowerCase()}` });
       if (document.pointerLockElement === this.canvas) document.exitPointerLock();
     } else {
       this.audio.hurt();
@@ -2240,7 +2254,7 @@ export class GameEngine {
 
   // ---------- день и ночь ----------
   private updateSky(dt: number) {
-    const t = (this.elapsed / DAY_LEN) % 1;
+    const t = (((this.elapsed + this.timeOffset) / DAY_LEN) % 1 + 1) % 1;
     const ang = (t - 0.25) * Math.PI * 2;
     const elev = Math.cos(ang);
     let dl = clamp01((elev + 0.06) / 0.42);
@@ -2521,8 +2535,60 @@ export class GameEngine {
   chat(text: string) {
     const t = text.trim();
     if (!t) return;
+    if (t.startsWith("/")) {
+      this.execCommand(t);
+      return;
+    }
     this.net?.send({ t: "msg", text: t });
-    this.cb.onChat?.(this.netName + " (вы)", t);
+    this.cb.onChat?.({ kind: "me", who: this.netName, text: t });
+  }
+
+  private cmdSay(text: string) {
+    this.cb.onChat?.({ kind: "system", who: "", text });
+  }
+
+  private execCommand(raw: string) {
+    const [cmd, ...args] = raw.slice(1).split(/\s+/);
+    const arg = args.join(" ").toLowerCase();
+    switch (cmd) {
+      case "help":
+        this.cmdSay("Команды: /help — список · /time day|dusk|night|dawn — время суток");
+        this.cmdSay("/seed — сид мира · /me <действие> — от третьего лица");
+        break;
+      case "time": {
+        const phases: Record<string, number> = { dawn: 0.0, day: 0.25, noon: 0.25, dusk: 0.5, night: 0.75, midnight: 0.75 };
+        const p = phases[arg];
+        if (p === undefined) {
+          this.cmdSay("Использование: /time day · dusk · night · dawn");
+          break;
+        }
+        this.setTimePhase(p);
+        this.net?.send({ t: "cmd", c: "time", a: String(p) });
+        this.cmdSay(`Время установлено: ${arg}`);
+        break;
+      }
+      case "seed":
+        this.cmdSay(`Сид мира: ${String(this.config.seed)}`);
+        break;
+      case "me":
+        if (args.length) this.cmdSay(`* ${this.netName} ${args.join(" ")}`);
+        break;
+      default:
+        this.cmdSay(`Неизвестная команда «/${cmd}». Наберите /help`);
+    }
+  }
+
+  /** Установить фазу суток: 0 рассвет · 0.25 полдень · 0.5 закат · 0.75 полночь */
+  setTimePhase(phase: number) {
+    this.timeOffset = phase * DAY_LEN - this.elapsed;
+  }
+
+  /** Сообщить собеседнику, что мы печатаем (не чаще раза в 1.2 с) */
+  sendTyping() {
+    if (!this.net?.open) return;
+    if (this.elapsed - this.lastTypingSent < 1.2) return;
+    this.lastTypingSent = this.elapsed;
+    this.net.send({ t: "typing" });
   }
 
   private onNetMsg(m: NetMsg) {
@@ -2547,7 +2613,17 @@ export class GameEngine {
         break;
       }
       case "msg":
-        this.cb.onChat?.(this.peerName, m.text);
+        this.cb.onChat?.({ kind: "peer", who: this.peerName, text: m.text });
+        this.audio.chatMsg();
+        break;
+      case "typing":
+        this.cb.onTyping?.(this.peerName);
+        break;
+      case "cmd":
+        if (m.c === "time" && m.a) {
+          this.setTimePhase(parseFloat(m.a));
+          this.cmdSay(`${this.peerName} изменил(а) время суток`);
+        }
         break;
       case "bye":
         this.cb.onNetClose?.();
