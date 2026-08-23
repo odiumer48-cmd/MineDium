@@ -295,6 +295,15 @@ export function GameScreen({ config, meta, restore, net, netName, settings, onSe
           onOpenChange={(o) => {
             setChatOpen(o);
             engineRef.current?.setTyping(o);
+            try {
+              if (o) {
+                // чтобы курсор был виден и можно было кликать по полю ввода
+                if (document.pointerLockElement) document.exitPointerLock();
+              } else {
+                // возвращаем управление миром
+                engineRef.current?.lock();
+              }
+            } catch { /* браузер может отказать сразу после Esc */ }
           }}
         />
       )}
