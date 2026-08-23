@@ -8,6 +8,7 @@ import { WORLD_TYPES, type WorldConfig } from "./game/blocks";
 import { T, getTileDataURL } from "./game/textures";
 import { getWorld, newWorldId, type RestoreData, type WorldRecord } from "./game/save";
 import { loadSettings, saveSettings, type Settings } from "./game/settings";
+import { uiTick } from "./game/uisound";
 import { NetLobby } from "./components/NetLobby";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SkinsScreen } from "./components/SkinsScreen";
@@ -93,6 +94,16 @@ export default function App() {
   const [netSession, setNetSession] = useState<NetSession | null>(null);
   const [netName, setNetName] = useState("Игрок");
   const [settings, setSettings] = useState<Settings>(() => loadSettings());
+
+  // фирменный «тик» на всех кнопках меню
+  useEffect(() => {
+    const onDown = (e: PointerEvent) => {
+      const t = e.target as HTMLElement | null;
+      if (t?.closest?.(".mc-btn")) uiTick();
+    };
+    document.addEventListener("pointerdown", onDown);
+    return () => document.removeEventListener("pointerdown", onDown);
+  }, []);
 
   const handleGameError = useCallback((message: string) => {
     setGameError(message);

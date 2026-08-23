@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { CHUNK, SEA_LEVEL, World } from "./world";
 import {
   AIR, BLOCKS, CRAFTING_TABLE, DOOR_BOT, DOOR_BOT_O, DOOR_TOP, DOOR_TOP_O,
-  FURNACE, isDoor, LEAVES, SPRUCE_LEAVES, WATER, clampRenderDist,
+  FURNACE, isDoor, LEAVES, SAND, SANDSTONE, SNOW, SPRUCE_LEAVES, WATER, clampRenderDist,
   type GameMode, type WorldConfig,
 } from "./blocks";
 import { MobManager } from "./mobs";
@@ -920,6 +920,7 @@ export class GameEngine {
     this.furnaceAt(x, y, z);
     this.openFurnaceKey = `${x},${y},${z}`;
     this.emitInv();
+    this.audio.chestOpen();
   }
 
   closeFurnace() {
@@ -1435,6 +1436,7 @@ export class GameEngine {
     // взаимодействие с верстаком
     if (hit.id === CRAFTING_TABLE) {
       this.swingT = 1;
+      this.audio.chestOpen();
       this.cb.onBench();
       return;
     }
@@ -1507,7 +1509,7 @@ export class GameEngine {
     const closed = bot === DOOR_BOT;
     this.setBlock(x, by, z, closed ? DOOR_BOT_O : DOOR_BOT);
     this.setBlock(x, by + 1, z, closed ? DOOR_TOP_O : DOOR_TOP);
-    this.audio.place();
+    this.audio.door();
   }
 
   // ---------- элитры ----------
@@ -2040,6 +2042,27 @@ export class GameEngine {
         }
   }
 
+  /** Материал блока под ногами — для звука шагов */
+  private stepMaterial(): "soft" | "hard" | "wood" | "plant" | "glass" | "sand" | "snow" {
+    const id = this.world.get(
+      Math.floor(this.pos.x),
+      Math.floor(this.pos.y - 0.08),
+      Math.floor(this.pos.z),
+    );
+    const def = BLOCKS[id];
+    if (!def) return "soft";
+    if (id === SNOW) return "snow";
+    if (id === SAND || id === SANDSTONE) return "sand";
+    switch (def.sound) {
+      case "hard": return "hard";
+      case "wood": return "wood";
+      case "plant": return "plant";
+      case "glass": return "glass";
+      case "sand": return "sand";
+      default: return "soft";
+    }
+  }
+
   private updatePlayer(dt: number) {
     if (this.dead) return;
     this.jumpBufferT = Math.max(0, this.jumpBufferT - dt);
@@ -2144,6 +2167,10 @@ export class GameEngine {
     if (this.onGround && !wasGround && impactV < -8) {
       this.landDip = Math.min(1, -impactV / 26);
     }
+    // глухой удар при приземлении
+    if (this.onGround && !wasGround && impactV < -5.5 && !inWater) {
+      this.audio.land(-impactV);
+    }
 
     // урон от падения
     if (this.config.mode === "survival") {
@@ -2244,7 +2271,11 @@ export class GameEngine {
     if (moving && (this.onGround || inWater)) {
       this.bobPhase += dt * (inWater ? 6 : 9.5);
       const s = Math.sin(this.bobPhase);
-      if (this.lastBobSin <= 0 && s > 0 && this.onGround) this.audio.step();
+      if (this.lastBobSin <= 0 && s > 0 && this.onGround) {
+        this.audio.step(this.stepMaterial());
+      } else if (inWater && this.lastBobSin <= 0 && s > 0) {
+        this.audio.step("swim");
+      }
       this.lastBobSin = s;
     } else {
       this.bobPhase *= 0.9;
@@ -2457,6 +2488,10 @@ export class GameEngine {
       Math.floor(this.camera.position.z),
     );
     const underwater = eyeId === WATER;
+    // под землёй: камера ниже «потолка неба» колонки → включается пещерный эмбиент
+    const underground =
+      this.camera.position.y < this.world.skyAt(Math.floor(this.camera.position.x), Math.floor(this.camera.position.z)) - 1.5;
+    this.audio.setAmbient(underwater, underground, this.daylight);
     const fog = this.scene.fog as THREE.Fog;
     if (underwater) {
       fog.color.setHex(WATER_FOG); fog.near = 2; fog.far = 26;

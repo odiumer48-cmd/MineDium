@@ -11,6 +11,16 @@ export class GameAudio {
   private musicBus: GainNode | null = null;
   private delaySend: GainNode | null = null;
   private noiseBuf: AudioBuffer | null = null;
+  private muffler: BiquadFilterNode | null = null;
+
+  // эмбиент-состояние
+  private ambUw = false;
+  private ambUg = false;
+  private ambDl = 1;
+  private nextBird = 0;
+  private nextCricket = 0;
+  private nextCave = 0;
+  private nextPing = 0;
 
   // музыкальное состояние
   private musicOn = true;
@@ -35,7 +45,11 @@ export class GameAudio {
         this.ctx = new AudioContext();
         this.master = this.ctx.createGain();
         this.master.gain.value = 0.62 * this.soundVol;
-        this.master.connect(this.ctx.destination);
+        // фильтр «под водой» — весь звук проходит через него
+        this.muffler = this.ctx.createBiquadFilter();
+        this.muffler.type = "lowpass";
+        this.muffler.frequency.value = 18000;
+        this.master.connect(this.muffler).connect(this.ctx.destination);
         const len = Math.floor(this.ctx.sampleRate * 0.3);
         this.noiseBuf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
         const d = this.noiseBuf.getChannelData(0);
@@ -232,6 +246,7 @@ export class GameAudio {
   update() {
     if (!this.ready) return;
     this.scheduleMusic();
+    this.ambientTick();
   }
 
   // ---------- звуки ----------
@@ -274,8 +289,10 @@ export class GameAudio {
   }
 
   place() {
-    this.blip(330, 235, 0.06, 0.14, "square");
-    this.noiseBurst(900, 1.5, 0.05, 0.1);
+    const j = Math.random();
+    this.blip(310 + j * 60, 225 + j * 30, 0.06, 0.14, "square");
+    this.noiseBurst(820 + j * 200, 1.5, 0.05, 0.1);
+    this.blip(120, 70, 0.05, 0.05, "sine"); // лёгкий «тук»
   }
 
   pickup() {
@@ -399,7 +416,218 @@ export class GameAudio {
     this.blip(640 + Math.random() * 240, 980, 0.07, 0.07, "sine");
   }
 
-  step() {
-    this.noiseBurst(300 + Math.random() * 120, 1.4, 0.045, 0.05);
+  // ---------- шаги по материалам ----------
+  step(kind: "soft" | "hard" | "wood" | "plant" | "glass" | "sand" | "snow" | "swim" = "soft") {
+    if (!this.ready) return;
+    const j = () => Math.random();
+    switch (kind) {
+      case "hard": // камень: короткий щелчок
+        this.noiseBurst(720 + j() * 260, 2.4, 0.04, 0.07);
+        this.noiseBurst(210 + j() * 60, 1.2, 0.03, 0.045);
+        break;
+      case "wood": // дерево: глухой стук
+        this.noiseBurst(340 + j() * 120, 1.8, 0.05, 0.06);
+        this.blip(150 + j() * 30, 95, 0.045, 0.05, "triangle");
+        break;
+      case "sand": // песок: шорох
+        this.noiseBurst(1050 + j() * 400, 0.8, 0.06, 0.045);
+        break;
+      case "snow": // снег: скрипучий хруст
+        this.noiseBurst(1500 + j() * 500, 1.6, 0.055, 0.05);
+        this.noiseBurst(500 + j() * 150, 2.2, 0.04, 0.03);
+        break;
+      case "plant": // листва: шуршание
+        this.noiseBurst(1400 + j() * 600, 0.7, 0.05, 0.04);
+        break;
+      case "glass":
+        this.noiseBurst(2300 + j() * 500, 3, 0.035, 0.03);
+        break;
+      case "swim": // плеск
+        this.noiseBurst(650 + j() * 350, 0.9, 0.09, 0.06);
+        this.blip(300 + j() * 80, 140, 0.06, 0.03, "sine");
+        break;
+      default: // трава/земля: мягкий хруст
+        this.noiseBurst(380 + j() * 160, 1.3, 0.05, 0.055);
+        this.noiseBurst(180 + j() * 60, 1, 0.04, 0.035);
+    }
+  }
+
+  /** Глухой удар при приземлении; v — сила (обычно 8..20) */
+  land(v: number) {
+    if (!this.ready) return;
+    const s = Math.min(1, v / 18);
+    this.blip(95, 42, 0.09 + 0.05 * s, 0.12 + 0.16 * s, "sine");
+    this.noiseBurst(240, 1.1, 0.06, 0.05 + 0.08 * s);
+  }
+
+  /** Скрип двери */
+  door() {
+    if (!this.ready) return;
+    const ctx = this.ctx!;
+    const t = ctx.currentTime;
+    const src = ctx.createBufferSource();
+    src.buffer = this.noiseBuf;
+    const f = ctx.createBiquadFilter();
+    f.type = "bandpass";
+    f.Q.value = 9;
+    f.frequency.setValueAtTime(340, t);
+    f.frequency.linearRampToValueAtTime(620, t + 0.16);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.05, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.18);
+    src.connect(f).connect(g).connect(this.master!);
+    src.start(t);
+    src.stop(t + 0.2);
+    this.blip(190, 140, 0.05, 0.04, "triangle");
+  }
+
+  /** Открытие сундука/печи — деревянный стук + скрип */
+  chestOpen() {
+    this.blip(210, 150, 0.05, 0.07, "triangle");
+    this.noiseBurst(300, 1.6, 0.05, 0.05);
+    this.noiseBurst(900, 2.5, 0.07, 0.025);
+  }
+
+  /** Фирменный «тик» кнопок меню */
+  uiTick() {
+    this.blip(2050, 2450, 0.035, 0.045, "square");
+  }
+
+  // ---------- эмбиент ----------
+  /** Обновить контекст окружения (вызывается каждый кадр) */
+  setAmbient(underwater: boolean, underground: boolean, daylight: number) {
+    this.ambUw = underwater;
+    this.ambUg = underground;
+    this.ambDl = daylight;
+    // приглушение под водой — плавное
+    if (this.muffler && this.ctx) {
+      const target = underwater ? 520 : 18000;
+      if (Math.abs(this.muffler.frequency.value - target) > 1) {
+        this.muffler.frequency.setTargetAtTime(target, this.ctx.currentTime, 0.12);
+      }
+    }
+  }
+
+  private ambientTick() {
+    if (!this.ready || !this.ctx) return;
+    const now = this.ctx.currentTime;
+
+    // птицы — днём на поверхности
+    if (this.ambDl > 0.55 && !this.ambUg && !this.ambUw) {
+      if (now >= this.nextBird) {
+        this.nextBird = now + 4 + Math.random() * 9;
+        this.bird();
+      }
+    }
+    // сверчки — ночью на поверхности
+    if (this.ambDl < 0.25 && !this.ambUg && !this.ambUw) {
+      if (now >= this.nextCricket) {
+        this.nextCricket = now + 0.7 + Math.random() * 1.6;
+        this.cricket();
+      }
+    }
+    // пещерный гул — под землёй
+    if (this.ambUg && !this.ambUw) {
+      if (now >= this.nextCave) {
+        this.nextCave = now + 5 + Math.random() * 8;
+        this.caveDrone();
+      }
+      if (now >= this.nextPing) {
+        this.nextPing = now + 7 + Math.random() * 14;
+        this.cavePing();
+      }
+    }
+  }
+
+  private bird() {
+    if (!this.ready) return;
+    const ctx = this.ctx!;
+    const t = ctx.currentTime;
+    const o = ctx.createOscillator();
+    o.type = "sine";
+    const base = 2200 + Math.random() * 900;
+    o.frequency.setValueAtTime(base, t);
+    o.frequency.linearRampToValueAtTime(base * (1.15 + Math.random() * 0.25), t + 0.06);
+    o.frequency.linearRampToValueAtTime(base * 0.9, t + 0.12);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(0.018, t + 0.015);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.14);
+    const p = ctx.createStereoPanner();
+    p.pan.value = Math.random() * 1.6 - 0.8;
+    o.connect(g).connect(p).connect(this.master!);
+    o.start(t);
+    o.stop(t + 0.16);
+    // иногда вторая нота
+    if (Math.random() < 0.45) {
+      const o2 = ctx.createOscillator();
+      o2.type = "sine";
+      o2.frequency.setValueAtTime(base * 1.1, t + 0.18);
+      const g2 = ctx.createGain();
+      g2.gain.setValueAtTime(0.0001, t + 0.18);
+      g2.gain.exponentialRampToValueAtTime(0.013, t + 0.2);
+      g2.gain.exponentialRampToValueAtTime(0.0001, t + 0.3);
+      o2.connect(g2).connect(p).connect(this.master!);
+      o2.start(t + 0.18);
+      o2.stop(t + 0.32);
+    }
+  }
+
+  private cricket() {
+    if (!this.ready) return;
+    const ctx = this.ctx!;
+    const t = ctx.currentTime;
+    for (let i = 0; i < 3; i++) {
+      const o = ctx.createOscillator();
+      o.type = "square";
+      o.frequency.value = 4300 + Math.random() * 400;
+      const g = ctx.createGain();
+      const st = t + i * 0.09;
+      g.gain.setValueAtTime(0.0001, st);
+      g.gain.exponentialRampToValueAtTime(0.006, st + 0.01);
+      g.gain.exponentialRampToValueAtTime(0.0001, st + 0.05);
+      const p = ctx.createStereoPanner();
+      p.pan.value = Math.random() * 1.4 - 0.7;
+      o.connect(g).connect(p).connect(this.master!);
+      o.start(st);
+      o.stop(st + 0.06);
+    }
+  }
+
+  private caveDrone() {
+    if (!this.ready) return;
+    const ctx = this.ctx!;
+    const t = ctx.currentTime;
+    const o = ctx.createOscillator();
+    o.type = "sine";
+    o.frequency.value = 48 + Math.random() * 20;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(0.035, t + 1.2);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 3.2);
+    o.connect(g).connect(this.master!);
+    o.start(t);
+    o.stop(t + 3.3);
+    this.noiseBurst(120, 0.6, 2.2, 0.012);
+  }
+
+  private cavePing() {
+    if (!this.ready) return;
+    const ctx = this.ctx!;
+    const t = ctx.currentTime;
+    const o = ctx.createOscillator();
+    o.type = "triangle";
+    const f = 900 + Math.random() * 700;
+    o.frequency.setValueAtTime(f, t);
+    o.frequency.exponentialRampToValueAtTime(f * 0.7, t + 0.5);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(0.02, t + 0.01);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.6);
+    const p = ctx.createStereoPanner();
+    p.pan.value = Math.random() * 1.8 - 0.9;
+    o.connect(g).connect(p).connect(this.master!);
+    o.start(t);
+    o.stop(t + 0.65);
   }
 }
